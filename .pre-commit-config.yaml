@@ -16,3 +16,11 @@ repos:
         language: system
         files: '(^|/)(Cargo\.(toml|lock)|[^/]+\.rs)$'
         pass_filenames: false
+      # The convergence set and the family one-source rule, every feature, and
+      # deny.toml's other bans (Eidetic's convergence plan P1, D14); one pass per wgpu row (D19).
+      - id: convergence
+        name: convergence
+        entry: house convergence --rows wgpu-28,wgpu-29,wgpu-30
+        language: system
+        pass_filenames: false
+        always_run: true
