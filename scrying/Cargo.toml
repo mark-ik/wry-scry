@@ -202,6 +202,11 @@ harness = false
 required-features = ["wpe"]
 
 [[test]]
+name = "wpe_cpu_transfer"
+harness = false
+required-features = ["wpe"]
+
+[[test]]
 name = "wpe_input"
 harness = false
 required-features = ["wpe"]

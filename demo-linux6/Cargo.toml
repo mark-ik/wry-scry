@@ -11,6 +11,7 @@ name = "demo-linux6"
 path = "src/main.rs"
 
 [dependencies]
+glib = ">=0.22.0, <0.23.0"
 dpi = "0.1.2"
 image = "0.25"
 scrying = { path = "../scrying", features = ["webkit6"] }

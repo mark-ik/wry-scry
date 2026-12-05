@@ -77,8 +77,8 @@ mod trait_impl;
 
 use crate::native_frame::{CapabilityStatus, UnsupportedReason};
 use crate::{
-    CookieCapabilities, ScriptCapabilities, SystemWebviewBackend,
-    WebSurfaceCapabilities, WebSurfaceFeatureCapabilities, WebSurfaceMode,
+    CookieCapabilities, ScriptCapabilities, SystemWebviewBackend, WebSurfaceCapabilities,
+    WebSurfaceFeatureCapabilities, WebSurfaceMode,
 };
 
 pub use config::WebKitGtkProducerConfig;
@@ -91,9 +91,9 @@ pub use producer::WebKitGtkProducer;
 /// lands this will upgrade to `ImportedTexture`.
 ///
 /// The producer cannot initiate that demand-driven snapshot from the
-/// non-blocking `try_acquire_frame` poll. It returns `None` there; callers
-/// that deliberately accept a blocking CPU capture must call
-/// `acquire_frame`.
+/// ordinary `try_acquire_frame` poll. CPU fallback can instead use the
+/// transfer-aware asynchronous request/poll seam; callers that deliberately
+/// accept a blocking capture may still call `acquire_frame`.
 pub(crate) fn linux_webkitgtk_capabilities() -> WebSurfaceCapabilities {
     WebSurfaceCapabilities {
         backend: SystemWebviewBackend::WebKitGtk,
@@ -128,12 +128,14 @@ fn gtk_features() -> WebSurfaceFeatureCapabilities {
             execute: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
             result: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
             exceptions: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
-            bounded_blocking: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
+            bounded_blocking: CapabilityStatus::Unsupported(
+                UnsupportedReason::PlatformNotImplemented,
+            ),
         },
         page_capture: CapabilityStatus::Supported,
         devtools: CapabilityStatus::Supported,
         downloads: CapabilityStatus::Supported,
-        popups: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
+        popups: CapabilityStatus::Supported,
         drag_drop: CapabilityStatus::Partial(
             "GTK drag forwarding synthesizes DOM events without a native data payload.",
         ),
@@ -152,7 +154,7 @@ fn gtk_features() -> WebSurfaceFeatureCapabilities {
         process_recovery: CapabilityStatus::Supported,
         accessibility: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
         degradation_reasons: vec![
-            "GTK CPU snapshots are blocking and must be requested through acquire_frame.",
+            "the compatibility acquire_frame CPU snapshot pumps GTK; transfer-aware polling is asynchronous",
             "GTK cookie-change events and accessibility-tree export are not exposed by this producer.",
         ],
     }
@@ -166,14 +168,33 @@ mod tests {
     fn capability_matrix_names_gtk_degradations() {
         let caps = linux_webkitgtk_capabilities();
         assert_eq!(caps.features.page_capture, CapabilityStatus::Supported);
-        assert!(matches!(caps.features.cookies.same_site, CapabilityStatus::Unsupported(_)));
-        assert!(matches!(caps.features.drag_drop, CapabilityStatus::Partial(_)));
+        assert_eq!(caps.features.popups, CapabilityStatus::Supported);
+        assert!(matches!(
+            caps.features.cookies.same_site,
+            CapabilityStatus::Unsupported(_)
+        ));
+        assert!(matches!(
+            caps.features.drag_drop,
+            CapabilityStatus::Partial(_)
+        ));
         assert!(matches!(caps.features.ime, CapabilityStatus::Partial(_)));
-        assert!(matches!(caps.features.touch_input, CapabilityStatus::Partial(_)));
-        assert!(matches!(caps.features.find_in_page, CapabilityStatus::Unsupported(_)));
-        assert!(matches!(caps.features.pdf_rendering, CapabilityStatus::Unsupported(_)));
+        assert!(matches!(
+            caps.features.touch_input,
+            CapabilityStatus::Partial(_)
+        ));
+        assert!(matches!(
+            caps.features.find_in_page,
+            CapabilityStatus::Unsupported(_)
+        ));
+        assert!(matches!(
+            caps.features.pdf_rendering,
+            CapabilityStatus::Unsupported(_)
+        ));
         assert_eq!(caps.features.profile_isolation, CapabilityStatus::Supported);
         assert_eq!(caps.features.process_recovery, CapabilityStatus::Supported);
-        assert!(matches!(caps.features.accessibility, CapabilityStatus::Unsupported(_)));
+        assert!(matches!(
+            caps.features.accessibility,
+            CapabilityStatus::Unsupported(_)
+        ));
     }
 }

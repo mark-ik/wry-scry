@@ -13,6 +13,7 @@
 //! cargo run -p demo-linux                                  # default HTML page → snapshot.png
 //! cargo run -p demo-linux -- --url https://example.com
 //! cargo run -p demo-linux -- --snapshot-test               # exit-1 on empty / missing frame
+//! cargo run -p demo-linux -- --transfer-test               # CpuOnly positive + GpuOnly refusal
 //! cargo run -p demo-linux -- --probe-only                  # capability probe + exit
 //! ```
 
@@ -27,10 +28,10 @@ use std::time::{Duration, Instant};
 use dpi::PhysicalSize;
 use scrying::webkitgtk_producer::{WebKitGtkProducer, WebKitGtkProducerConfig};
 use scrying::{
-    Cookie, CursorShape, DragEventKind, DragInput, FocusReason, KeyEventKind, KeyModifierFlags,
-    KeyboardInput, MouseEventKind, MouseInput, MouseVirtualKeys, NavigationEvent,
-    UrlSchemeHandlerFn, UrlSchemeResponse, WebSurfaceCapabilities, WebSurfaceFrame,
-    WebSurfaceProducer,
+    Cookie, CursorShape, DragEventKind, DragInput, FocusReason, FrameTransfer, KeyEventKind,
+    KeyModifierFlags, KeyboardInput, MouseEventKind, MouseInput, MouseVirtualKeys, NavigationEvent,
+    UrlSchemeHandlerFn, UrlSchemeResponse, WebSurfaceCapabilities, WebSurfaceError,
+    WebSurfaceFrame, WebSurfaceProducer,
 };
 
 const DEFAULT_HTML: &str = r#"<!doctype html>
@@ -108,6 +109,7 @@ struct Args {
     output_path: PathBuf,
     url: Option<String>,
     snapshot_test: bool,
+    transfer_test: bool,
     probe_only: bool,
     scripted: bool,
     input_test: bool,
@@ -132,6 +134,7 @@ impl Args {
             output_path: "scrying-linux-snapshot.png".into(),
             url: None,
             snapshot_test: false,
+            transfer_test: false,
             probe_only: false,
             scripted: false,
             input_test: false,
@@ -171,6 +174,7 @@ impl Args {
                         .map_err(|e| format!("invalid --height: {e}"))?;
                 },
                 "--snapshot-test" => out.snapshot_test = true,
+                "--transfer-test" => out.transfer_test = true,
                 "--probe-only" => out.probe_only = true,
                 "--scripted" => out.scripted = true,
                 "--input-test" => out.input_test = true,
@@ -200,6 +204,7 @@ fn print_help() {
     println!();
     println!("USAGE: demo-linux [--url URL] [--out PATH] [--width N] [--height N]");
     println!("                  [--snapshot-test] [--scripted] [--input-test] [--cookie-test]");
+    println!("                  [--transfer-test]");
     println!("                  [--scheme-test] [--popup-test] [--download-test]");
     println!("                  [--cursor-test] [--ime-test] [--drag-test] [--text-test]");
     println!("                  [--probe-only] [--profile-test] [--stress-test]");
@@ -311,7 +316,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("committed: {:?}", producer.committed_uri());
 
-    let frame = producer.acquire_frame()?;
+    let frame = if args.transfer_test {
+        let cpu_frame = poll_cpu_snapshot(&mut producer)?;
+        if !matches!(&cpu_frame, WebSurfaceFrame::CpuRgba { .. }) {
+            return Err(format!("CpuOnly returned {:?}", cpu_frame.mode()).into());
+        }
+        match producer.try_acquire_frame_with_transfer(FrameTransfer::GpuOnly) {
+            Err(WebSurfaceError::UnsupportedTransfer {
+                requested: FrameTransfer::GpuOnly,
+                ..
+            }) => println!("PASS: GpuOnly refused CPU-only WebKitGTK frame"),
+            Err(error) => return Err(format!("unexpected GpuOnly error: {error}").into()),
+            Ok(Some(frame)) => {
+                return Err(format!("GpuOnly unexpectedly returned {:?}", frame.mode()).into());
+            },
+            Ok(None) => return Err("GpuOnly unexpectedly remained pending".into()),
+        }
+        cpu_frame
+    } else {
+        producer.acquire_frame()?
+    };
     match frame {
         WebSurfaceFrame::CpuRgba {
             size,
@@ -342,6 +366,38 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         },
     }
     Ok(())
+}
+
+fn poll_cpu_snapshot(
+    producer: &mut dyn WebSurfaceProducer,
+) -> Result<WebSurfaceFrame, WebSurfaceError> {
+    let context = glib::MainContext::default();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut idle_ticks = 0u32;
+    loop {
+        match producer.try_acquire_frame_with_transfer(FrameTransfer::CpuOnly)? {
+            Some(frame @ WebSurfaceFrame::CpuRgba { .. }) => {
+                println!("PASS: async CpuOnly snapshot after {idle_ticks} idle polls");
+                return Ok(frame);
+            },
+            Some(frame) => {
+                return Err(WebSurfaceError::Platform(format!(
+                    "CpuOnly polling returned {:?}",
+                    frame.mode()
+                )));
+            },
+            None => {
+                idle_ticks = idle_ticks.saturating_add(1);
+                let _ = context.iteration(false);
+                std::thread::sleep(Duration::from_millis(1));
+            },
+        }
+        if Instant::now() >= deadline {
+            return Err(WebSurfaceError::NotReady(
+                "async WebKitGTK CPU snapshot did not complete within 10 seconds",
+            ));
+        }
+    }
 }
 
 fn run_stress_test(producer: &mut WebKitGtkProducer) -> Result<(), Box<dyn std::error::Error>> {

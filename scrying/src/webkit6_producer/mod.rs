@@ -49,16 +49,17 @@ mod trait_impl;
 
 use crate::native_frame::{CapabilityStatus, UnsupportedReason};
 use crate::{
-    CookieCapabilities, ScriptCapabilities, SystemWebviewBackend,
-    WebSurfaceCapabilities, WebSurfaceFeatureCapabilities, WebSurfaceMode,
+    CookieCapabilities, ScriptCapabilities, SystemWebviewBackend, WebSurfaceCapabilities,
+    WebSurfaceFeatureCapabilities, WebSurfaceMode,
 };
 
 pub use config::WebKit6ProducerConfig;
 pub use producer::WebKit6Producer;
 
-/// The CPU snapshot path is demand-driven. `try_acquire_frame` therefore
-/// returns `None` without initiating a snapshot; callers that deliberately
-/// accept a blocking capture must call `acquire_frame`.
+/// The CPU snapshot path is demand-driven. The legacy `try_acquire_frame`
+/// returns `None` without initiating a snapshot; transfer-aware callers can
+/// use the asynchronous request/poll route, while callers that accept a
+/// blocking capture may still call `acquire_frame`.
 pub(crate) fn linux_webkit6_capabilities() -> WebSurfaceCapabilities {
     WebSurfaceCapabilities {
         backend: SystemWebviewBackend::WebKitGtk,
@@ -93,7 +94,9 @@ fn gtk6_features() -> WebSurfaceFeatureCapabilities {
             execute: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
             result: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
             exceptions: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
-            bounded_blocking: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
+            bounded_blocking: CapabilityStatus::Unsupported(
+                UnsupportedReason::PlatformNotImplemented,
+            ),
         },
         page_capture: CapabilityStatus::Supported,
         devtools: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
@@ -117,7 +120,7 @@ fn gtk6_features() -> WebSurfaceFeatureCapabilities {
         process_recovery: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
         accessibility: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
         degradation_reasons: vec![
-            "GTK 4 CPU snapshots are blocking and must be requested through acquire_frame.",
+            "the compatibility acquire_frame CPU snapshot pumps GTK; transfer-aware polling is asynchronous",
             "GTK 4 cookie-change events, developer tools, and accessibility-tree export are not exposed by this producer.",
         ],
     }
@@ -131,14 +134,35 @@ mod tests {
     fn capability_matrix_names_gtk6_degradations() {
         let caps = linux_webkit6_capabilities();
         assert_eq!(caps.features.page_capture, CapabilityStatus::Supported);
-        assert!(matches!(caps.features.cookies.partitioned, CapabilityStatus::Unsupported(_)));
-        assert!(matches!(caps.features.drag_drop, CapabilityStatus::Partial(_)));
+        assert!(matches!(
+            caps.features.cookies.partitioned,
+            CapabilityStatus::Unsupported(_)
+        ));
+        assert!(matches!(
+            caps.features.drag_drop,
+            CapabilityStatus::Partial(_)
+        ));
         assert!(matches!(caps.features.ime, CapabilityStatus::Partial(_)));
-        assert!(matches!(caps.features.devtools, CapabilityStatus::Unsupported(_)));
-        assert!(matches!(caps.features.touch_input, CapabilityStatus::Partial(_)));
-        assert!(matches!(caps.features.find_in_page, CapabilityStatus::Unsupported(_)));
-        assert!(matches!(caps.features.pdf_rendering, CapabilityStatus::Unsupported(_)));
+        assert!(matches!(
+            caps.features.devtools,
+            CapabilityStatus::Unsupported(_)
+        ));
+        assert!(matches!(
+            caps.features.touch_input,
+            CapabilityStatus::Partial(_)
+        ));
+        assert!(matches!(
+            caps.features.find_in_page,
+            CapabilityStatus::Unsupported(_)
+        ));
+        assert!(matches!(
+            caps.features.pdf_rendering,
+            CapabilityStatus::Unsupported(_)
+        ));
         assert_eq!(caps.features.profile_isolation, CapabilityStatus::Supported);
-        assert!(matches!(caps.features.process_recovery, CapabilityStatus::Unsupported(_)));
+        assert!(matches!(
+            caps.features.process_recovery,
+            CapabilityStatus::Unsupported(_)
+        ));
     }
 }

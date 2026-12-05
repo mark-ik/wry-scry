@@ -5,16 +5,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Minimal Linux runtime probe for scrying's WebKitGTK 6.0 / GTK 4
-//! producer (Phase 5).
-//!
-//! Sibling to [`demo-linux`] which targets the GTK 3 / WebKitGTK 4.1
-//! line. This binary uses the parallel `webkit6_producer` module
-//! behind the `webkit6` feature flag on scrying.
+//! producer, sibling to [`demo-linux`]'s WebKitGTK 4.1 path.
 //!
 //! ```sh
 //! cargo run -p demo-linux6                              # default HTML page → snapshot.png
 //! cargo run -p demo-linux6 -- --probe-only              # capability probe + exit
 //! cargo run -p demo-linux6 -- --snapshot-test           # exit-1 on empty/zero-pixel snapshot
+//! cargo run -p demo-linux6 -- --transfer-test           # CpuOnly positive + GpuOnly refusal
 //! cargo run -p demo-linux6 -- --url https://example.com # real-page snapshot
 //! cargo run -p demo-linux6 -- --scripted                # host ↔ page postMessage round-trip
 //! cargo run -p demo-linux6 -- --cookie-test             # cookie store set / get / delete
@@ -52,8 +49,8 @@ use std::time::Duration;
 use dpi::PhysicalSize;
 use scrying::webkit6_producer::{WebKit6Producer, WebKit6ProducerConfig};
 use scrying::{
-    Cookie, KeyEventKind, KeyModifierFlags, KeyboardInput, MouseEventKind, MouseInput,
-    MouseVirtualKeys, NavigationEvent, UrlSchemeHandlerFn, UrlSchemeResponse,
+    Cookie, KeyEventKind, KeyModifierFlags, KeyboardInput, MouseEventKind,
+    MouseInput, MouseVirtualKeys, NavigationEvent, UrlSchemeHandlerFn, UrlSchemeResponse,
     WebSurfaceCapabilities, WebSurfaceFrame, WebSurfaceProducer,
 };
 
@@ -98,6 +95,9 @@ btn.addEventListener('mouseup', function(e) {
 document.addEventListener('keydown', function(e) {
     window.chrome.webview.postMessage('keydown:' + e.key + ' trusted=' + e.isTrusted);
 });
+document.addEventListener('wheel', function(e) {
+    window.chrome.webview.postMessage('wheel:' + e.deltaY + ' trusted=' + e.isTrusted);
+});
 </script></body></html>"#;
 
 fn main() -> ExitCode {
@@ -125,6 +125,7 @@ struct Args {
     output_path: PathBuf,
     url: Option<String>,
     snapshot_test: bool,
+    transfer_test: bool,
     probe_only: bool,
     scripted: bool,
     input_test: bool,
@@ -144,6 +145,7 @@ impl Args {
             output_path: "scrying-linux6-snapshot.png".into(),
             url: None,
             snapshot_test: false,
+            transfer_test: false,
             probe_only: false,
             scripted: false,
             input_test: false,
@@ -174,6 +176,7 @@ impl Args {
                         .map_err(|e| format!("invalid --height: {e}"))?;
                 },
                 "--snapshot-test" => out.snapshot_test = true,
+                "--transfer-test" => out.transfer_test = true,
                 "--probe-only" => out.probe_only = true,
                 "--scripted" => out.scripted = true,
                 "--input-test" => out.input_test = true,
@@ -198,6 +201,7 @@ fn print_help() {
     println!();
     println!("USAGE: demo-linux6 [--url URL] [--out PATH] [--width N] [--height N]");
     println!("                   [--snapshot-test] [--scripted] [--input-test] [--cookie-test]");
+    println!("                   [--transfer-test]");
     println!(
         "                   [--scheme-test] [--download-test] [--profile-test] [--probe-only] [--stress-test]"
     );
@@ -280,7 +284,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("committed: {:?}", producer.committed_uri());
 
-    let frame = producer.acquire_frame()?;
+    let frame = if args.transfer_test {
+        qualification::run_transfer_test(&mut producer)?
+    } else {
+        producer.acquire_frame()?
+    };
     match frame {
         WebSurfaceFrame::CpuRgba {
             size,
@@ -495,6 +503,23 @@ fn run_input_test(
             println!("PASS: keydown — isTrusted=false (JS-synthesis path)")
         },
         other => return Err(format!("FAIL: keydown — got {other:?}").into()),
+    }
+
+    println!("sending wheel @ {target:?}");
+    producer.send_mouse_input(MouseInput {
+        kind: MouseEventKind::Wheel,
+        virtual_keys: no_mods,
+        mouse_data: 120,
+        point: target,
+    })?;
+    match producer
+        .wait_for_web_message(Duration::from_secs(2))
+        .as_deref()
+    {
+        Some("wheel:-16 trusted=false") => {
+            println!("PASS: wheel — deltaY=-16, isTrusted=false (JS-synthesis path)")
+        },
+        other => return Err(format!("FAIL: wheel — got {other:?}").into()),
     }
     Ok(())
 }

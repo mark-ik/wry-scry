@@ -4,7 +4,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use dpi::PhysicalSize;
@@ -71,6 +71,13 @@ pub struct WpeProducer {
     pub(super) capabilities: WebSurfaceCapabilities,
     pub(super) offset: (f32, f32),
     pub(super) pending_frame: Arc<Mutex<Option<DmaBufImage>>>,
+    pub(super) pending_cpu_frame: Arc<Mutex<Option<CpuFrame>>>,
+    pub(super) pending_cpu_error: Arc<Mutex<Option<String>>>,
+    pub(super) cpu_requested: Arc<AtomicBool>,
+    #[cfg(feature = "wpe")]
+    pub(super) pending_wpe_buffer: Arc<Mutex<Option<PendingWpeBuffer>>>,
+    #[cfg_attr(not(feature = "wpe"), allow(dead_code))]
+    pub(super) frame_timeout: std::time::Duration,
     /// Monotonic frame counter shared with the `buffer-rendered` closure (which
     /// owns only a clone, not `&mut self`). Each submitted frame stamps the
     /// pre-increment value + 1.
@@ -112,6 +119,20 @@ pub struct WpeProducer {
     pub(super) next_download_id: std::rc::Rc<std::cell::Cell<u64>>,
 }
 
+#[cfg_attr(not(feature = "wpe"), allow(dead_code))]
+pub(super) struct CpuFrame {
+    pub size: PhysicalSize<u32>,
+    pub pixels: image::RgbaImage,
+    pub generation: u64,
+}
+
+#[cfg(feature = "wpe")]
+pub(super) struct PendingWpeBuffer {
+    pub buffer: glib::Object,
+    pub is_dmabuf: bool,
+    pub is_shm: bool,
+}
+
 /// The single-slot frame channel a producer's render callback writes into.
 ///
 /// Cloned into the `buffer-rendered` glib closure so the callback (which holds
@@ -121,6 +142,14 @@ pub struct WpeProducer {
 #[derive(Clone)]
 pub(super) struct FrameSink {
     pub pending: Arc<Mutex<Option<DmaBufImage>>>,
+    #[cfg_attr(not(feature = "wpe"), allow(dead_code))]
+    pub pending_cpu: Arc<Mutex<Option<CpuFrame>>>,
+    #[cfg_attr(not(feature = "wpe"), allow(dead_code))]
+    pub pending_cpu_error: Arc<Mutex<Option<String>>>,
+    #[cfg_attr(not(feature = "wpe"), allow(dead_code))]
+    pub cpu_requested: Arc<AtomicBool>,
+    #[cfg(feature = "wpe")]
+    pub pending_wpe_buffer: Arc<Mutex<Option<PendingWpeBuffer>>>,
     /// Read only by the `buffer-rendered` closure (wpe-only); without the `wpe`
     /// feature `enqueue_dmabuf_frame` stamps the generation directly on the
     /// producer, so the sink's copy is unread there.
@@ -137,6 +166,25 @@ impl FrameSink {
         };
         let _evicted = slot.take();
         *slot = Some(frame);
+    }
+
+    #[cfg_attr(not(feature = "wpe"), allow(dead_code))]
+    pub fn submit_cpu(&self, mut frame: CpuFrame) {
+        frame.generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
+        let mut slot = match self.pending_cpu.lock() {
+            Ok(s) => s,
+            Err(p) => p.into_inner(),
+        };
+        *slot = Some(frame);
+    }
+
+    #[cfg_attr(not(feature = "wpe"), allow(dead_code))]
+    pub fn submit_cpu_error(&self, error: String) {
+        let mut slot = match self.pending_cpu_error.lock() {
+            Ok(s) => s,
+            Err(p) => p.into_inner(),
+        };
+        *slot = Some(error);
     }
 }
 
@@ -227,6 +275,11 @@ impl WpeProducer {
             capabilities: super::linux_wpe_capabilities(),
             offset: config.offset,
             pending_frame: Arc::new(Mutex::new(None)),
+            pending_cpu_frame: Arc::new(Mutex::new(None)),
+            pending_cpu_error: Arc::new(Mutex::new(None)),
+            cpu_requested: Arc::new(AtomicBool::new(false)),
+            pending_wpe_buffer: Arc::new(Mutex::new(None)),
+            frame_timeout: config.frame_timeout,
             generation: Arc::new(AtomicU64::new(0)),
             handles: WpeHandles {
                 webview,
@@ -248,11 +301,7 @@ impl WpeProducer {
                 producer.handles.view as *mut glib::gobject_ffi::GObject,
             )
         };
-        super::headless::connect_buffer_rendered(
-            &view_obj,
-            producer.handles.view,
-            producer.frame_sink(),
-        );
+        super::headless::connect_buffer_rendered(&view_obj, producer.frame_sink());
         Ok(producer)
     }
 
@@ -268,6 +317,10 @@ impl WpeProducer {
             capabilities: super::linux_wpe_capabilities(),
             offset: config.offset,
             pending_frame: Arc::new(Mutex::new(None)),
+            pending_cpu_frame: Arc::new(Mutex::new(None)),
+            pending_cpu_error: Arc::new(Mutex::new(None)),
+            cpu_requested: Arc::new(AtomicBool::new(false)),
+            frame_timeout: config.frame_timeout,
             generation: Arc::new(AtomicU64::new(0)),
         })
     }
@@ -306,8 +359,57 @@ impl WpeProducer {
     pub(super) fn frame_sink(&self) -> FrameSink {
         FrameSink {
             pending: self.pending_frame.clone(),
+            pending_cpu: self.pending_cpu_frame.clone(),
+            pending_cpu_error: self.pending_cpu_error.clone(),
+            cpu_requested: self.cpu_requested.clone(),
+            #[cfg(feature = "wpe")]
+            pending_wpe_buffer: self.pending_wpe_buffer.clone(),
             generation: self.generation.clone(),
         }
+    }
+
+    #[cfg_attr(not(feature = "wpe"), allow(dead_code))]
+    pub(super) fn take_cpu_frame(&mut self) -> Result<Option<WebSurfaceFrame>, WebSurfaceError> {
+        if let Some(error) = self
+            .pending_cpu_error
+            .lock()
+            .map_err(|_| WebSurfaceError::Platform("WPE CPU-frame error slot was poisoned".into()))?
+            .take()
+        {
+            return Err(WebSurfaceError::UnsupportedTransfer {
+                requested: crate::FrameTransfer::CpuOnly,
+                backend: "WPE",
+                reason: format!(
+                    "the current WPE buffer could not be imported to CPU pixels: {error}"
+                ),
+            });
+        }
+        #[cfg(feature = "wpe")]
+        if let Some(result) = super::headless::take_retained_buffer_cpu_frame(&self.frame_sink()) {
+            let mut frame = result.map_err(|error| WebSurfaceError::UnsupportedTransfer {
+                requested: crate::FrameTransfer::CpuOnly,
+                backend: "WPE",
+                reason: format!(
+                    "the current WPE buffer could not be imported to CPU pixels: {error}"
+                ),
+            })?;
+            frame.generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
+            return Ok(Some(WebSurfaceFrame::CpuRgba {
+                size: frame.size,
+                pixels: frame.pixels,
+                generation: frame.generation,
+            }));
+        }
+        let frame = self
+            .pending_cpu_frame
+            .lock()
+            .map_err(|_| WebSurfaceError::Platform("WPE CPU-frame slot was poisoned".into()))?
+            .take();
+        Ok(frame.map(|frame| WebSurfaceFrame::CpuRgba {
+            size: frame.size,
+            pixels: frame.pixels,
+            generation: frame.generation,
+        }))
     }
 
     /// Non-blocking acquire. Returns the newest queued DMABUF frame, if any.
@@ -428,13 +530,109 @@ impl WebSurfaceProducer for WpeProducer {
     }
 
     fn acquire_frame(&mut self) -> Result<WebSurfaceFrame, WebSurfaceError> {
-        self.try_acquire_frame()?.ok_or(WebSurfaceError::NotReady(
-            "no DMABUF frame queued yet; pump the producer's main context",
-        ))
+        #[cfg(feature = "wpe")]
+        {
+            let deadline = std::time::Instant::now() + self.frame_timeout;
+            loop {
+                if let Some(frame) = self.try_acquire_frame()? {
+                    return Ok(frame);
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err(WebSurfaceError::NotReady(
+                        "no DMABUF frame arrived before frame_timeout",
+                    ));
+                }
+                let _ = self.handles.main_context.iteration(false);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        #[cfg(not(feature = "wpe"))]
+        {
+            Err(WebSurfaceError::Unsupported(
+                "WpeProducer compiled without `wpe` feature; rebuild with --features wpe",
+            ))
+        }
+    }
+
+    fn acquire_frame_with_transfer(
+        &mut self,
+        transfer: crate::FrameTransfer,
+    ) -> Result<WebSurfaceFrame, WebSurfaceError> {
+        if transfer != crate::FrameTransfer::CpuOnly {
+            return self.acquire_frame();
+        }
+
+        #[cfg(feature = "wpe")]
+        {
+            self.pending_cpu_error
+                .lock()
+                .map_err(|_| {
+                    WebSurfaceError::Platform("WPE CPU-frame error slot was poisoned".into())
+                })?
+                .take();
+            self.cpu_requested.store(true, Ordering::Release);
+            let deadline = std::time::Instant::now() + self.frame_timeout;
+            loop {
+                match self.take_cpu_frame() {
+                    Ok(Some(frame)) => {
+                        self.cpu_requested.store(false, Ordering::Release);
+                        return Ok(frame);
+                    },
+                    Ok(None) => {},
+                    Err(error) => {
+                        self.cpu_requested.store(false, Ordering::Release);
+                        return Err(error);
+                    },
+                }
+                if std::time::Instant::now() >= deadline {
+                    self.cpu_requested.store(false, Ordering::Release);
+                    return Err(WebSurfaceError::NotReady(
+                        "no CPU-readable WPE buffer arrived before frame_timeout",
+                    ));
+                }
+                let _ = self.handles.main_context.iteration(false);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        #[cfg(not(feature = "wpe"))]
+        {
+            Err(WebSurfaceError::UnsupportedTransfer {
+                requested: transfer,
+                backend: "WPE",
+                reason: "the `wpe` feature is disabled".into(),
+            })
+        }
     }
 
     fn try_acquire_frame(&mut self) -> Result<Option<WebSurfaceFrame>, WebSurfaceError> {
         WpeProducer::try_acquire_frame(self)
+    }
+
+    fn try_acquire_frame_with_transfer(
+        &mut self,
+        transfer: crate::FrameTransfer,
+    ) -> Result<Option<WebSurfaceFrame>, WebSurfaceError> {
+        match transfer {
+            crate::FrameTransfer::GpuOnly => WpeProducer::try_acquire_frame(self),
+            crate::FrameTransfer::CpuOnly => {
+                if let Some(frame) = self.take_cpu_frame()? {
+                    self.cpu_requested.store(false, Ordering::Release);
+                    return Ok(Some(frame));
+                }
+                self.cpu_requested.store(true, Ordering::Release);
+                Ok(None)
+            },
+            crate::FrameTransfer::PreferGpu => {
+                if let Some(frame) = WpeProducer::try_acquire_frame(self)? {
+                    return Ok(Some(frame));
+                }
+                if let Some(frame) = self.take_cpu_frame()? {
+                    self.cpu_requested.store(false, Ordering::Release);
+                    return Ok(Some(frame));
+                }
+                Ok(None)
+            },
+        }
     }
 
     fn load_html(&mut self, html: &str) -> Result<(), WebSurfaceError> {

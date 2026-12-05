@@ -332,6 +332,7 @@ pub struct WebView2CompositionProducer {
     capture_samples_received: AtomicU64,
     capture_samples_consumed: AtomicU64,
     capture_stale_frames_dropped: AtomicU64,
+    pending_snapshot: Option<(IStream, mpsc::Receiver<windows::core::Result<()>>)>,
 
     // Persistent event queues drained by `poll_navigation_event` and
     // `poll_web_message`. Handler closures own clones of these `Arc`s and
@@ -408,8 +409,109 @@ impl crate::WebSurfaceProducer for WebView2CompositionProducer {
         Ok(full.frame)
     }
 
+    fn acquire_frame_with_transfer(
+        &mut self,
+        transfer: crate::FrameTransfer,
+    ) -> Result<WebSurfaceFrame, WebSurfaceError> {
+        if transfer == crate::FrameTransfer::GpuOnly {
+            return match self.acquire_frame() {
+                Ok(frame) => Ok(frame),
+                Err(WebSurfaceError::NotReady(reason)) if self.capture_state.is_some() => {
+                    Err(WebSurfaceError::NotReady(reason))
+                },
+                Err(WebSurfaceError::Unsupported(_) | WebSurfaceError::Platform(_))
+                    if self.capture_state.is_none() =>
+                {
+                    Err(WebSurfaceError::UnsupportedTransfer {
+                        requested: transfer,
+                        backend: "WebView2",
+                        reason: "the GPU capture route is unavailable".into(),
+                    })
+                },
+                Err(error) => Err(error),
+            };
+        }
+        if transfer == crate::FrameTransfer::PreferGpu {
+            match self.acquire_frame() {
+                Ok(frame) => return Ok(frame),
+                Err(WebSurfaceError::NotReady(reason)) if self.capture_state.is_some() => {
+                    return Err(WebSurfaceError::NotReady(reason));
+                },
+                Err(WebSurfaceError::Unsupported(_) | WebSurfaceError::Platform(_)) => {},
+                Err(error) => return Err(error),
+            }
+        }
+
+        let bytes = self.capture_snapshot_png()?;
+        let pixels = image::load_from_memory(&bytes)
+            .map_err(|_| WebSurfaceError::Platform("WebView2 PNG snapshot decode failed".into()))?
+            .into_rgba8();
+        let size = PhysicalSize::new(pixels.width(), pixels.height());
+        self.generation = self.generation.saturating_add(1);
+        Ok(WebSurfaceFrame::CpuRgba {
+            size,
+            pixels,
+            generation: self.generation,
+        })
+    }
+
     fn try_acquire_frame(&mut self) -> Result<Option<WebSurfaceFrame>, WebSurfaceError> {
         WebView2CompositionProducer::try_acquire_frame(self).map(|frame| frame.map(|f| f.frame))
+    }
+
+    fn try_acquire_frame_with_transfer(
+        &mut self,
+        transfer: crate::FrameTransfer,
+    ) -> Result<Option<WebSurfaceFrame>, WebSurfaceError> {
+        let cpu_snapshot = |producer: &mut WebView2CompositionProducer| {
+            if let Some(bytes) = producer.poll_snapshot_png()? {
+                let pixels = image::load_from_memory(&bytes)
+                    .map_err(|_| {
+                        WebSurfaceError::Platform("WebView2 PNG snapshot decode failed".into())
+                    })?
+                    .into_rgba8();
+                let size = PhysicalSize::new(pixels.width(), pixels.height());
+                producer.generation = producer.generation.saturating_add(1);
+                return Ok(Some(WebSurfaceFrame::CpuRgba {
+                    size,
+                    pixels,
+                    generation: producer.generation,
+                }));
+            }
+            producer.request_snapshot_png()?;
+            Ok(None)
+        };
+        match transfer {
+            crate::FrameTransfer::CpuOnly => cpu_snapshot(self),
+            crate::FrameTransfer::GpuOnly => {
+                match WebView2CompositionProducer::try_acquire_frame(self) {
+                    Ok(Some(frame)) => Ok(Some(frame.frame)),
+                    Ok(None) => Ok(None),
+                    Err(WebSurfaceError::Unsupported(_) | WebSurfaceError::Platform(_))
+                        if self.capture_state.is_none() =>
+                    {
+                        Err(WebSurfaceError::UnsupportedTransfer {
+                            requested: transfer,
+                            backend: "WebView2",
+                            reason: "the GPU capture route is unavailable".into(),
+                        })
+                    },
+                    Err(error) => Err(error),
+                }
+            },
+            crate::FrameTransfer::PreferGpu => {
+                match WebView2CompositionProducer::try_acquire_frame(self) {
+                    Ok(Some(frame)) => Ok(Some(frame.frame)),
+                    Ok(None) if self.capture_state.is_some() => Ok(None),
+                    Ok(None) => cpu_snapshot(self),
+                    Err(WebSurfaceError::NotReady(_)) => Ok(None),
+                    Err(WebSurfaceError::Unsupported(_) | WebSurfaceError::Platform(_)) => {
+                        cpu_snapshot(self)
+                    },
+                    Err(error) => Err(error),
+                }
+            },
+        }
     }
 
     fn restart_capture_after_stall(&mut self) -> Result<(), WebSurfaceError> {

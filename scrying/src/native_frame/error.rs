@@ -6,6 +6,7 @@
 
 use thiserror::Error;
 
+use crate::FrameTransfer;
 use crate::native_frame::sync::SyncMechanism;
 
 /// Why a particular interop path is not available.
@@ -24,6 +25,12 @@ pub enum UnsupportedReason {
 pub enum InteropError {
     #[error("unsupported interop path: {0:?}")]
     Unsupported(UnsupportedReason),
+
+    #[error("requested {requested:?} transfer cannot use this {frame_kind} frame")]
+    UnsupportedTransfer {
+        requested: FrameTransfer,
+        frame_kind: &'static str,
+    },
 
     #[error("backend mismatch: expected {expected}, found {actual}")]
     BackendMismatch {

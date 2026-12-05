@@ -30,7 +30,7 @@ mod native_gate {
     use scrying::wgpu;
     use scrying::wpe_producer::{WpeProducer, WpeProducerConfig};
     use scrying::{
-        DmaBufImage, HostWgpuContext, ImportOptions, ImportedTexture, NativeFrame, NavigationEvent,
+        DmaBufImage, FrameTransfer, HostWgpuContext, ImportedTexture, NativeFrame, NavigationEvent,
         SyncMechanism, TextureImporter, WebSurfaceFrame, WebSurfaceProducer, WgpuTextureImporter,
     };
     use std::os::fd::AsRawFd;
@@ -195,19 +195,19 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         // import to handle WPE's real output on AMD. The harness exists
         // and remains useful when that lands.
         //
-        // FD OWNERSHIP: import_frame consumes the fds on success. On Err
-        // we don't manually close — matches dmabuf_roundtrip.rs's
-        // behaviour and avoids any double-close risk.
+        // FD OWNERSHIP: strict import_surface_frame consumes the native
+        // frame's fds on success. On Err the frame's owned descriptors drop.
         let importer = WgpuTextureImporter::new(host);
         let expected_size = image.size;
         let expected_format = image.format;
-        let imported = match importer
-            .import_frame(NativeFrame::DmaBufImage(image), &ImportOptions::default())
-        {
+        let imported = match importer.import_surface_frame(
+            WebSurfaceFrame::Native(NativeFrame::DmaBufImage(image)),
+            FrameTransfer::GpuOnly,
+        ) {
             Ok(t) => t,
             Err(e) => {
                 panic!(
-                    "FAIL: import_frame errored — phase 4a.x multi-plane DCC import \
+                    "FAIL: GpuOnly import errored — phase 4a.x multi-plane DCC import \
                  should accept this WPE buffer. Error: {e}"
                 );
             },

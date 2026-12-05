@@ -81,6 +81,10 @@ pub(crate) struct WebViewRenderer {
     /// notice when the resize handler updated the desired size and lazily
     /// reconfigure on the next render.
     configured_surface_size: (u32, u32),
+    transfer_test: bool,
+    transfer_test_complete: bool,
+    transfer_snapshot_requested: bool,
+    transfer_test_started: std::time::Instant,
 }
 
 impl WebViewRenderer {
@@ -90,6 +94,7 @@ impl WebViewRenderer {
         host: HostWgpuContext,
         captured: CapturedComposition,
         fence_synchronizer: Arc<Dx12FenceSynchronizer>,
+        transfer_test: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let device = host.device.clone();
         let queue = host.queue.clone();
@@ -248,10 +253,46 @@ impl WebViewRenderer {
             pending_producer_resize: None,
             last_committed_capture_size: capture_size_for_window(size),
             configured_surface_size: (size.width.max(1), size.height.max(1)),
+            transfer_test,
+            transfer_test_complete: false,
+            transfer_snapshot_requested: false,
+            transfer_test_started: std::time::Instant::now(),
         })
     }
 
     fn refresh_captured_texture(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
+        if self.transfer_test && self.transfer_snapshot_requested && !self.transfer_test_complete {
+            if let Some(bytes) = self.captured.producer.poll_snapshot_png()? {
+                let pixels = image::load_from_memory(&bytes)?.into_rgba8();
+                let center = pixels.get_pixel(pixels.width() / 2, pixels.height() / 2).0;
+                if center[0].abs_diff(211) > 8 || center[1].abs_diff(71) > 8 || center[2].abs_diff(37) > 8 {
+                    return Err(format!("WebView2 CPU snapshot center pixel {center:?} missed fixture [211, 71, 37, 255]").into());
+                }
+                let size = winit::dpi::PhysicalSize::new(pixels.width(), pixels.height());
+                let cpu_frame = || WebSurfaceFrame::CpuRgba { size, pixels: pixels.clone(), generation: self.frames_acquired_total };
+                let refused = self.importer.import_surface_frame(cpu_frame(), scrying::FrameTransfer::GpuOnly);
+                if !matches!(refused, Err(scrying::InteropError::UnsupportedTransfer { requested: scrying::FrameTransfer::GpuOnly, frame_kind: "CPU" })) {
+                    return Err(format!("GpuOnly did not refuse real WebView2 CPU pixels: {refused:?}").into());
+                }
+                for policy in [scrying::FrameTransfer::CpuOnly, scrying::FrameTransfer::PreferGpu] {
+                    let uploaded = self.importer.import_surface_frame(cpu_frame(), policy)?;
+                    if uploaded.size != size || uploaded.format != wgpu::TextureFormat::Rgba8Unorm {
+                        return Err(format!("{policy:?} did not upload the WebView2 snapshot as RGBA8").into());
+                    }
+                }
+                eprintln!("SCRY_TRANSFER_TEST webview2_snapshot={}x{} center={center:?} gpu_only=refused cpu_only=uploaded prefer_gpu=uploaded", size.width, size.height);
+                self.transfer_test_complete = true;
+            }
+        }
+        if self.transfer_test
+            && !self.transfer_test_complete
+            && self.transfer_test_started.elapsed() > std::time::Duration::from_secs(30)
+        {
+            return Err(
+                "transfer-test timed out waiting for an asynchronously captured WebView2 frame"
+                    .into(),
+            );
+        }
         self.frames_polled = self.frames_polled.saturating_add(1);
 
         let new_frame = match self.captured.producer.try_acquire_frame() {
@@ -284,9 +325,18 @@ impl WebViewRenderer {
             let WebSurfaceFrame::Native(native_frame) = new_frame.frame else {
                 return Err("WebView2 producer did not emit a native frame".into());
             };
-            let imported = self
-                .importer
-                .import_frame(native_frame, &ImportOptions::default())?;
+            let imported = if self.transfer_test {
+                let imported = self.importer.import_surface_frame(
+                    WebSurfaceFrame::Native(native_frame),
+                    scrying::FrameTransfer::GpuOnly,
+                )?;
+                self.captured.producer.request_snapshot_png()?;
+                self.transfer_snapshot_requested = true;
+                imported
+            } else {
+                self.importer
+                    .import_frame(native_frame, &ImportOptions::default())?
+            };
 
             self.bind_group = build_bind_group(
                 &self.device,
@@ -331,6 +381,10 @@ impl WebViewRenderer {
 
     pub(crate) fn frames_acquired_total(&self) -> u64 {
         self.frames_acquired_total
+    }
+
+    pub(crate) fn transfer_test_complete(&self) -> bool {
+        self.transfer_test_complete
     }
 
     pub(crate) fn resize(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {

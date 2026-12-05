@@ -8,7 +8,59 @@ use std::time::{Duration, Instant};
 
 use dpi::PhysicalSize;
 use scrying::webkit6_producer::{WebKit6Producer, WebKit6ProducerConfig};
-use scrying::{Cookie, WebSurfaceFrame, WebSurfaceProducer};
+use scrying::{Cookie, FrameTransfer, WebSurfaceError, WebSurfaceFrame, WebSurfaceProducer};
+
+pub(super) fn run_transfer_test(
+    producer: &mut WebKit6Producer,
+) -> Result<WebSurfaceFrame, Box<dyn std::error::Error>> {
+    let frame = poll_cpu_snapshot(producer)?;
+    if !matches!(&frame, WebSurfaceFrame::CpuRgba { .. }) {
+        return Err(format!("CpuOnly returned {:?}", frame.mode()).into());
+    }
+    match producer.try_acquire_frame_with_transfer(FrameTransfer::GpuOnly) {
+        Err(WebSurfaceError::UnsupportedTransfer {
+            requested: FrameTransfer::GpuOnly,
+            ..
+        }) => println!("PASS: GpuOnly refused CPU-only WebKitGTK 6 frame"),
+        Err(error) => return Err(format!("unexpected GpuOnly error: {error}").into()),
+        Ok(Some(frame)) => {
+            return Err(format!("GpuOnly unexpectedly returned {:?}", frame.mode()).into());
+        },
+        Ok(None) => return Err("GpuOnly unexpectedly remained pending".into()),
+    }
+    Ok(frame)
+}
+
+fn poll_cpu_snapshot(
+    producer: &mut dyn WebSurfaceProducer,
+) -> Result<WebSurfaceFrame, WebSurfaceError> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut idle_ticks = 0u32;
+    loop {
+        match producer.try_acquire_frame_with_transfer(FrameTransfer::CpuOnly)? {
+            Some(frame @ WebSurfaceFrame::CpuRgba { .. }) => {
+                println!("PASS: async CpuOnly snapshot after {idle_ticks} idle polls");
+                return Ok(frame);
+            },
+            Some(frame) => {
+                return Err(WebSurfaceError::Platform(format!(
+                    "CpuOnly polling returned {:?}",
+                    frame.mode()
+                )));
+            },
+            None => {
+                idle_ticks = idle_ticks.saturating_add(1);
+                let _ = glib::MainContext::default().iteration(false);
+                std::thread::sleep(Duration::from_millis(1));
+            },
+        }
+        if Instant::now() >= deadline {
+            return Err(WebSurfaceError::NotReady(
+                "async WebKitGTK 6 CPU snapshot did not complete within 10 seconds",
+            ));
+        }
+    }
+}
 
 pub(super) fn run_stress_test(
     producer: &mut WebKit6Producer,

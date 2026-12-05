@@ -108,6 +108,34 @@ enum TextureBacking {
 }
 
 impl WebKit6Producer {
+    /// Start or poll one asynchronous CPU snapshot without pumping GTK's
+    /// main loop. Completions requested before the latest resize are dropped.
+    pub fn try_capture_cpu_snapshot(&self) -> Result<Option<WebSurfaceFrame>, WebSurfaceError> {
+        if !self.snapshot_in_flight.get() {
+            *self.async_snapshot.borrow_mut() = None;
+            self.snapshot_size.set(self.size);
+            self.snapshot_in_flight.set(true);
+            let result = self.async_snapshot.clone();
+            self.webview.snapshot(
+                SnapshotRegion::Visible,
+                SnapshotOptions::empty(),
+                gio::Cancellable::NONE,
+                move |res| *result.borrow_mut() = Some(res.map_err(|error| error.to_string())),
+            );
+            return Ok(None);
+        }
+        let Some(result) = self.async_snapshot.borrow_mut().take() else {
+            return Ok(None);
+        };
+        self.snapshot_in_flight.set(false);
+        if self.snapshot_size.get() != self.size {
+            return Ok(None);
+        }
+        let texture =
+            result.map_err(|e| WebSurfaceError::Platform(format!("snapshot failed: {e}")))?;
+        texture_to_frame(texture, self.next_generation()).map(Some)
+    }
+
     /// Phase A.8 capture entry point. Tries the paintable-render path
     /// first (which lets us inspect the renderer's texture class), then
     /// falls back to `webkit_web_view_get_snapshot` if that path fails.
@@ -130,7 +158,7 @@ impl WebKit6Producer {
                          webkit snapshot fallback also failed: {fallback_err}"
                     ))
                 })
-            }
+            },
         }
     }
 
@@ -161,11 +189,12 @@ impl WebKit6Producer {
         let downloader = gdk::TextureDownloader::new(&texture);
         let format = downloader.format();
         let (bytes, stride) = downloader.download_bytes();
-        let rgba = decode_memory_format(&bytes, stride, width, height, format).ok_or_else(|| {
-            WebSurfaceError::Platform(format!(
-                "GdkMemoryFormat {format:?} not handled by webkit6 decode path"
-            ))
-        })?;
+        let rgba =
+            decode_memory_format(&bytes, stride, width, height, format).ok_or_else(|| {
+                WebSurfaceError::Platform(format!(
+                    "GdkMemoryFormat {format:?} not handled by webkit6 decode path"
+                ))
+            })?;
 
         let pixels = image::RgbaImage::from_raw(width, height, rgba).ok_or_else(|| {
             WebSurfaceError::Platform("failed to construct RgbaImage from downloaded bytes".into())
@@ -200,25 +229,7 @@ impl WebKit6Producer {
             ))?
             .map_err(|e| WebSurfaceError::Platform(format!("snapshot failed: {e}")))?;
 
-        let width = texture.width().max(0) as u32;
-        let height = texture.height().max(0) as u32;
-        let stride = (width as usize) * 4;
-        let mut buf = vec![0u8; stride * (height as usize)];
-        // `Texture::download` writes Cairo-ARGB32 format — BGRA
-        // premultiplied on little-endian, identical to the GTK 3
-        // producer's `ImageSurface::data()`.
-        texture.download(&mut buf, stride);
-
-        let rgba = decode_bgra_premultiplied(&buf, stride, width, height);
-
-        let pixels = image::RgbaImage::from_raw(width, height, rgba).ok_or_else(|| {
-            WebSurfaceError::Platform("failed to construct RgbaImage from snapshot bytes".into())
-        })?;
-        Ok(WebSurfaceFrame::CpuRgba {
-            size: PhysicalSize::new(width, height),
-            pixels,
-            generation: self.next_generation(),
-        })
+        texture_to_frame(texture, self.next_generation())
     }
 
     /// Take a snapshot and encode it as a PNG.
@@ -230,7 +241,7 @@ impl WebKit6Producer {
                 return Err(WebSurfaceError::Platform(
                     "capture_cpu_snapshot returned an unexpected frame variant".into(),
                 ));
-            }
+            },
         };
         let mut buf: Vec<u8> = Vec::new();
         let mut cursor = std::io::Cursor::new(&mut buf);
@@ -239,6 +250,27 @@ impl WebKit6Producer {
             .map_err(|e| WebSurfaceError::Platform(format!("PNG encode failed: {e}")))?;
         Ok(buf)
     }
+}
+
+fn texture_to_frame(
+    texture: gdk::Texture,
+    generation: u64,
+) -> Result<WebSurfaceFrame, WebSurfaceError> {
+    let width = texture.width().max(0) as u32;
+    let height = texture.height().max(0) as u32;
+    let stride = (width as usize) * 4;
+    let mut buf = vec![0u8; stride * (height as usize)];
+    // `Texture::download` writes Cairo-ARGB32 format: BGRA premultiplied.
+    texture.download(&mut buf, stride);
+    let rgba = decode_bgra_premultiplied(&buf, stride, width, height);
+    let pixels = image::RgbaImage::from_raw(width, height, rgba).ok_or_else(|| {
+        WebSurfaceError::Platform("failed to construct RgbaImage from snapshot bytes".into())
+    })?;
+    Ok(WebSurfaceFrame::CpuRgba {
+        size: PhysicalSize::new(width, height),
+        pixels,
+        generation,
+    })
 }
 
 /// Build a `GtkWidgetPaintable` for the WebView, snapshot it into a
@@ -275,11 +307,9 @@ fn render_widget_to_texture(
 
     let snapshot = gtk::Snapshot::new();
     paintable.snapshot(&snapshot, width as f64, height as f64);
-    let node = snapshot
-        .to_node()
-        .ok_or(WebSurfaceError::NotReady(
-            "paintable snapshot produced no render node (widget tree empty?)",
-        ))?;
+    let node = snapshot.to_node().ok_or(WebSurfaceError::NotReady(
+        "paintable snapshot produced no render node (widget tree empty?)",
+    ))?;
 
     // The renderer lives on the widget's GtkNative (its enclosing
     // GdkSurface). For our hidden top-level Window, that's the window
@@ -468,9 +498,11 @@ mod tests {
         let bgra = [10u8, 20, 30, 40];
         let rgba = [11u8, 22, 33, 44];
 
-        let out1 = decode_memory_format(&bgra_pre, 4, 1, 1, gdk::MemoryFormat::B8g8r8a8Premultiplied);
+        let out1 =
+            decode_memory_format(&bgra_pre, 4, 1, 1, gdk::MemoryFormat::B8g8r8a8Premultiplied);
         assert_eq!(out1, Some(vec![255, 0, 0, 255]));
-        let out2 = decode_memory_format(&rgba_pre, 4, 1, 1, gdk::MemoryFormat::R8g8b8a8Premultiplied);
+        let out2 =
+            decode_memory_format(&rgba_pre, 4, 1, 1, gdk::MemoryFormat::R8g8b8a8Premultiplied);
         assert_eq!(out2, Some(vec![255, 0, 0, 255]));
         let out3 = decode_memory_format(&bgra, 4, 1, 1, gdk::MemoryFormat::B8g8r8a8);
         assert_eq!(out3, Some(vec![30, 20, 10, 40]));

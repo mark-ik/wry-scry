@@ -27,7 +27,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use scrying::Dx12FenceSynchronizer;
 use scrying::{
     HostWgpuContext, ImportOptions, NavigationEvent, TextureImporter, WebSurfaceCapabilities,
-    WebSurfaceFrame, WebSurfaceSettings, WgpuTextureImporter,
+    WebSurfaceFrame, WebSurfaceProducer, WebSurfaceSettings, WgpuTextureImporter,
 };
 use winit::application::ApplicationHandler;
 use winit::event::{Ime, WindowEvent};
@@ -119,6 +119,7 @@ struct Cli {
     hidden_navigation_test: bool,
     pixel_geometry_test: bool,
     pixel_test: bool,
+    transfer_test: bool,
     keyboard_test: bool,
     cdp_input_test: bool,
     touch_test: bool,
@@ -160,6 +161,7 @@ impl Cli {
                 "--hidden-navigation-test" => cli.hidden_navigation_test = true,
                 "--pixel-geometry-test" => cli.pixel_geometry_test = true,
                 "--pixel-test" => cli.pixel_test = true,
+                "--transfer-test" => cli.transfer_test = true,
                 "--keyboard-test" => cli.keyboard_test = true,
                 "--cdp-input-test" => cli.cdp_input_test = true,
                 "--touch-test" => cli.touch_test = true,
@@ -335,6 +337,16 @@ impl ApplicationHandler for App {
                         if let Err(error) = renderer.render() {
                             eprintln!("demo-win: render failed: {error}");
                             self.stress_failures = self.stress_failures.saturating_add(1);
+                            if self.cli.transfer_test {
+                                event_loop.exit();
+                                std::process::exit(1);
+                            }
+                        }
+                        if renderer.transfer_test_complete() {
+                            println!(
+                                "PASS: async FrameTransfer native capture and strict CPU/import checks"
+                            );
+                            event_loop.exit();
                         }
                     }
                     drain_composition_events(state);
@@ -657,6 +669,7 @@ impl AppState {
         };
 
         #[cfg(target_os = "windows")]
+        #[cfg(target_os = "windows")]
         let renderer = if cli.one_shot() || cli.multi_pane_input_test {
             None
         } else {
@@ -667,6 +680,7 @@ impl AppState {
                     host.clone(),
                     captured,
                     fence_synchronizer,
+                    cli.transfer_test,
                 )?),
                 None => {
                     drop(instance);

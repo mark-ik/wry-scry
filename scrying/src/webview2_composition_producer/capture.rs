@@ -6,6 +6,8 @@
 
 use super::*;
 
+mod snapshot;
+
 impl WebView2CompositionProducer {
     pub fn capture_snapshot_png(&self) -> Result<Vec<u8>, WebSurfaceError> {
         let stream: IStream = unsafe { CreateStreamOnHGlobal(HGLOBAL::default(), true) }
@@ -50,21 +52,7 @@ impl WebView2CompositionProducer {
             }
         }
 
-        unsafe {
-            let hglobal =
-                GetHGlobalFromStream(&stream).map_err(platform("GetHGlobalFromStream"))?;
-            let size = GlobalSize(hglobal);
-            if size == 0 {
-                return Ok(Vec::new());
-            }
-            let ptr = GlobalLock(hglobal);
-            if ptr.is_null() {
-                return Err(WebSurfaceError::Platform("GlobalLock returned null".into()));
-            }
-            let bytes = std::slice::from_raw_parts(ptr as *const u8, size).to_vec();
-            let _ = GlobalUnlock(hglobal);
-            Ok(bytes)
-        }
+        read_snapshot_stream(&stream)
     }
 
     pub fn force_restart_capture(&mut self) {
@@ -202,7 +190,7 @@ impl WebView2CompositionProducer {
 
         match frame {
             Ok(frame) => self.capture_frame_to_shared(frame),
-            Err(_) => Ok(None),
+            Err(error) => Err(platform("TryGetNextFrame")(error)),
         }
     }
 
@@ -237,10 +225,9 @@ impl WebView2CompositionProducer {
                     pump_messages_for(Duration::from_millis(16));
                     continue;
                 }
-                return Err(WebSurfaceError::Platform(format!(
-                    "WGC frame did not arrive within {timeout:?} for {}x{}",
-                    self.size.width, self.size.height
-                )));
+                return Err(WebSurfaceError::NotReady(
+                    "no WGC frame arrived before the bounded acquire timeout",
+                ));
             }
             match state.take_latest_frame() {
                 Ok(frame) => match self.capture_frame_to_shared(frame)? {
@@ -414,6 +401,23 @@ impl WebView2CompositionProducer {
 
     pub fn controller(&self) -> &ICoreWebView2Controller {
         &self.controller
+    }
+}
+
+fn read_snapshot_stream(stream: &IStream) -> Result<Vec<u8>, WebSurfaceError> {
+    unsafe {
+        let hglobal = GetHGlobalFromStream(stream).map_err(platform("GetHGlobalFromStream"))?;
+        let size = GlobalSize(hglobal);
+        if size == 0 {
+            return Ok(Vec::new());
+        }
+        let ptr = GlobalLock(hglobal);
+        if ptr.is_null() {
+            return Err(WebSurfaceError::Platform("GlobalLock returned null".into()));
+        }
+        let bytes = std::slice::from_raw_parts(ptr as *const u8, size).to_vec();
+        let _ = GlobalUnlock(hglobal);
+        Ok(bytes)
     }
 }
 

@@ -64,8 +64,86 @@ impl WebSurfaceProducer for WkWebViewProducer {
         }
     }
 
+    fn acquire_frame_with_transfer(
+        &mut self,
+        transfer: crate::FrameTransfer,
+    ) -> Result<WebSurfaceFrame, WebSurfaceError> {
+        match transfer {
+            crate::FrameTransfer::CpuOnly => self.capture_cpu_snapshot(),
+            crate::FrameTransfer::GpuOnly => match self.acquire_frame()? {
+                frame @ WebSurfaceFrame::Native(_) => Ok(frame),
+                _ => Err(WebSurfaceError::UnsupportedTransfer {
+                    requested: transfer,
+                    backend: "WKWebView",
+                    reason:
+                        "ScreenCaptureKit capture is not active; the default mode is native overlay"
+                            .into(),
+                }),
+            },
+            crate::FrameTransfer::PreferGpu => {
+                if self.capture.is_some() {
+                    match self.acquire_frame() {
+                        Ok(frame) => Ok(frame),
+                        Err(WebSurfaceError::NotReady(reason)) => {
+                            Err(WebSurfaceError::NotReady(reason))
+                        },
+                        Err(WebSurfaceError::Platform(_) | WebSurfaceError::Unsupported(_)) => {
+                            self.capture_cpu_snapshot()
+                        },
+                        Err(error) => Err(error),
+                    }
+                } else {
+                    self.capture_cpu_snapshot()
+                }
+            },
+        }
+    }
+
     fn try_acquire_frame(&mut self) -> Result<Option<WebSurfaceFrame>, WebSurfaceError> {
         WkWebViewProducer::try_acquire_frame(self)
+    }
+
+    fn try_acquire_frame_with_transfer(
+        &mut self,
+        transfer: crate::FrameTransfer,
+    ) -> Result<Option<WebSurfaceFrame>, WebSurfaceError> {
+        let cpu_snapshot = |producer: &mut WkWebViewProducer| {
+            if let Some(frame) = producer.poll_snapshot() {
+                return frame.map(Some);
+            }
+            producer.request_snapshot()?;
+            Ok(None)
+        };
+        match transfer {
+            crate::FrameTransfer::CpuOnly => cpu_snapshot(self),
+            crate::FrameTransfer::GpuOnly => match WkWebViewProducer::try_acquire_frame(self)? {
+                Some(frame @ WebSurfaceFrame::Native(_)) => Ok(Some(frame)),
+                Some(_) => Err(WebSurfaceError::UnsupportedTransfer {
+                    requested: transfer,
+                    backend: "WKWebView",
+                    reason: "ScreenCaptureKit did not produce a native frame".into(),
+                }),
+                None if self.capture.is_some() => Ok(None),
+                None => Err(WebSurfaceError::UnsupportedTransfer {
+                    requested: transfer,
+                    backend: "WKWebView",
+                    reason: "ScreenCaptureKit is not active".into(),
+                }),
+            },
+            crate::FrameTransfer::PreferGpu => {
+                if self.capture.is_some() {
+                    match WkWebViewProducer::try_acquire_frame(self) {
+                        Ok(Some(frame @ WebSurfaceFrame::Native(_))) => return Ok(Some(frame)),
+                        Ok(Some(_)) => {},
+                        Ok(None) => return Ok(None),
+                        Err(WebSurfaceError::NotReady(_)) => return Ok(None),
+                        Err(WebSurfaceError::Unsupported(_) | WebSurfaceError::Platform(_)) => {},
+                        Err(error) => return Err(error),
+                    }
+                }
+                cpu_snapshot(self)
+            },
+        }
     }
 
     fn load_html(&mut self, html: &str) -> Result<(), WebSurfaceError> {
@@ -183,14 +261,14 @@ impl WebSurfaceProducer for WkWebViewProducer {
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .events
                     .pop_front();
-            }
+            },
             WebSurfaceEvent::WebMessage(_) => {
                 self.web_messages
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .pop_front();
-            }
-            _ => {}
+            },
+            _ => {},
         }
         Some(event)
     }
@@ -388,13 +466,13 @@ impl WebSurfaceProducer for WkWebViewProducer {
                     let value = match policy {
                         crate::InactiveSchedulingPolicy::Suspend => {
                             objc2_web_kit::WKInactiveSchedulingPolicy::Suspend
-                        }
+                        },
                         crate::InactiveSchedulingPolicy::Throttle => {
                             objc2_web_kit::WKInactiveSchedulingPolicy::Throttle
-                        }
+                        },
                         crate::InactiveSchedulingPolicy::None => {
                             objc2_web_kit::WKInactiveSchedulingPolicy::None
-                        }
+                        },
                     };
                     prefs.setInactiveSchedulingPolicy(value);
                 }
@@ -640,7 +718,7 @@ impl WebSurfaceProducer for WkWebViewProducer {
                 // No AppKit analog; treat as a no-op (the host
                 // already knows its pointer-capture changed).
                 return Ok(());
-            }
+            },
         };
         // Touch-style "primary button held" state during dragging:
         // pen / touch interactions inherently have a single button,

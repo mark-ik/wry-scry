@@ -13,9 +13,11 @@ constrained at install time.
 
 ## Constraints before installing
 
-- Runtime resize is a no-op on headless WPEWebKit 2.52.5. Choose the final
-  dimensions when constructing `WpeProducer` (1024×768 is the upstream
-  headless default).
+- `WPEToplevelHeadless::resize` is implemented upstream in WPEWebKit 2.52.5 and
+  2.54.0. This lane previously observed output remaining at 1024×768 after a
+  resize request, but the reason is not established. A native check of the
+  returned view/toplevel extents is pending; choose the intended initial size
+  when constructing `WpeProducer` until that result is recorded.
 - Touch dispatch through `wpe_view_event` can block indefinitely because the
   headless display has no `WPEGestureController`/`WPEScreen` state. Do not call
   it from a live headless producer.
@@ -189,9 +191,7 @@ binary, so its WebKit state is independent.
 ### DMABUF-only frame contract
 
 The WPE producer's `WebSurfaceCapabilities` declares
-`supported_frames = [DmaBufImage]` and `cpu_snapshot =
-Unsupported(NativeImportNotYetImplemented)`. There is no CPU-pixel
-fallback. Frames arrive as
+`supported_frames = [DmaBufImage]`. Native capture frames arrive as
 
 ```text
 WebSurfaceFrame::Native(NativeFrame::DmaBufImage(DmaBufImage {
@@ -200,7 +200,10 @@ WebSurfaceFrame::Native(NativeFrame::DmaBufImage(DmaBufImage {
 }))
 ```
 
-The host imports the DMABUF through `WgpuTextureImporter`. Scry applies WPE's
+For `CpuOnly` or a preferred-transfer fallback, supported WPE buffers can also
+be copied to CPU pixels with `wpe_buffer_import_to_pixels`; unsupported buffer
+formats return a typed transfer error. The host imports native DMABUF frames
+through `WgpuTextureImporter`. Scry applies WPE's
 modifier and semaphore policy, then delegates the low-level external-memory
 boundary to `grafting::vulkan_dmabuf::import_dmabuf`. `demo-wpe` shows the
 discipline of inspecting and releasing without importing; production

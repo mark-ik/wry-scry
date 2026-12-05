@@ -408,7 +408,7 @@ const COMPOSITION_WEBVIEW_SCRIPTED_HTML: &str = r#"<!doctype html>
 
 // The visual probe includes form controls that overlap its sample corners at
 // high DPI. This pixel-only fixture reserves those corners at every CSS size.
-const COMPOSITION_WEBVIEW_PIXEL_HTML: &str = r#"<!doctype html>
+pub(super) const COMPOSITION_WEBVIEW_PIXEL_HTML: &str = r#"<!doctype html>
 <html>
 <head><meta charset="utf-8"><style>
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #17202a; }
@@ -653,7 +653,7 @@ pub(crate) fn run_platform_composition_visual_probe(
     // assertion process a fresh profile. Reusing the interactive profile made
     // WebView2 remember permission decisions and bypass PermissionRequested on
     // later hardware runs.
-    let user_data_dir = if cli.one_shot() {
+    let user_data_dir = if cli.one_shot() || cli.transfer_test {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos();
@@ -690,17 +690,22 @@ pub(crate) fn run_platform_composition_visual_probe(
     }
 
     let producer = unsafe { scrying::PlatformWebSurfaceProducer::new(parent_hwnd, config)? };
-    producer.navigate_to_string(
-        if cli.pixel_test {
-            COMPOSITION_WEBVIEW_PIXEL_HTML
-        } else if cli.stress_test {
-            COMPOSITION_WEBVIEW_STRESS_HTML
-        } else {
-            composition_probe_html(cli.scripted)
-        },
-        std::time::Duration::from_secs(5),
-    )?;
-    println!("CompositionController visual probe: navigation completed");
+    let html = if cli.pixel_test {
+        COMPOSITION_WEBVIEW_PIXEL_HTML
+    } else if cli.transfer_test {
+        COMPOSITION_WEBVIEW_PIXEL_HTML
+    } else if cli.stress_test {
+        COMPOSITION_WEBVIEW_STRESS_HTML
+    } else {
+        composition_probe_html(cli.scripted)
+    };
+    if cli.transfer_test {
+        producer.load_html(html)?;
+        println!("CompositionController transfer test: async navigation started");
+    } else {
+        producer.navigate_to_string(html, std::time::Duration::from_secs(5))?;
+        println!("CompositionController visual probe: navigation completed");
+    }
 
     let mut producer = producer;
     if cli.scripted {

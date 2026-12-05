@@ -141,7 +141,7 @@ impl InteropSynchronizer for Dx12FenceSynchronizer {
                 let value = match frame {
                     NativeFrame::Dx12SharedTexture(dx_frame) if dx_frame.fence_value > 0 => {
                         dx_frame.fence_value
-                    }
+                    },
                     _ => self.next_value.load(Ordering::SeqCst),
                 };
                 if value == 0 {
@@ -153,7 +153,7 @@ impl InteropSynchronizer for Dx12FenceSynchronizer {
                         .map_err(|err| InteropError::Dx12(format!("Wait: {}", err)))?;
                 }
                 Ok(())
-            }
+            },
             SyncMechanism::None => Ok(()),
             other => Err(InteropError::UnsupportedSynchronization(other)),
         }

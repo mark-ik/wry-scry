@@ -95,7 +95,7 @@ pub(super) fn pointer_kind_to_wpe(kind: PointerEventKind) -> Option<(i32, bool)>
         // MVP: WPE has no `Activate` concept; treat the same as `Down`.
         PointerEventKind::Down | PointerEventKind::Activate => {
             Some((ffi::WPE_EVENT_POINTER_DOWN, false))
-        }
+        },
         PointerEventKind::Up => Some((ffi::WPE_EVENT_POINTER_UP, false)),
         _ => None,
     }
@@ -112,7 +112,7 @@ pub(super) fn touch_kind_to_wpe(kind: PointerEventKind) -> Option<i32> {
         PointerEventKind::Up => Some(ffi::WPE_EVENT_TOUCH_UP),
         PointerEventKind::Leave | PointerEventKind::CaptureChanged => {
             Some(ffi::WPE_EVENT_TOUCH_CANCEL)
-        }
+        },
         // PointerEventKind::Enter has no touch analogue.
         _ => None,
     }
@@ -126,11 +126,21 @@ pub(super) fn touch_kind_to_wpe(kind: PointerEventKind) -> Option<i32> {
 /// Consumed by `dispatch_keyboard`; separated so it's testable without FFI.
 fn modifier_flags(m: crate::KeyModifierFlags) -> u32 {
     let mut bits: u32 = 0;
-    if m.control  { bits |= ffi::WPE_MODIFIER_KEYBOARD_CONTROL; }
-    if m.shift    { bits |= ffi::WPE_MODIFIER_KEYBOARD_SHIFT; }
-    if m.alt      { bits |= ffi::WPE_MODIFIER_KEYBOARD_ALT; }
-    if m.meta     { bits |= ffi::WPE_MODIFIER_KEYBOARD_META; }
-    if m.caps_lock { bits |= ffi::WPE_MODIFIER_KEYBOARD_CAPS_LOCK; }
+    if m.control {
+        bits |= ffi::WPE_MODIFIER_KEYBOARD_CONTROL;
+    }
+    if m.shift {
+        bits |= ffi::WPE_MODIFIER_KEYBOARD_SHIFT;
+    }
+    if m.alt {
+        bits |= ffi::WPE_MODIFIER_KEYBOARD_ALT;
+    }
+    if m.meta {
+        bits |= ffi::WPE_MODIFIER_KEYBOARD_META;
+    }
+    if m.caps_lock {
+        bits |= ffi::WPE_MODIFIER_KEYBOARD_CAPS_LOCK;
+    }
     bits
 }
 
@@ -155,7 +165,13 @@ pub(super) unsafe fn dispatch_keyboard(view: *mut ffi::WPEView, ev: &KeyboardInp
     let modifiers = modifier_flags(ev.modifiers);
     let evt = unsafe {
         ffi::wpe_event_keyboard_new(
-            ty, view, ffi::WPE_INPUT_SOURCE_KEYBOARD, 0, modifiers, keycode, keyval,
+            ty,
+            view,
+            ffi::WPE_INPUT_SOURCE_KEYBOARD,
+            0,
+            modifiers,
+            keycode,
+            keyval,
         )
     };
     if !evt.is_null() {
@@ -186,7 +202,7 @@ pub(super) unsafe fn dispatch_mouse(view: *mut ffi::WPEView, ev: &MouseInput) {
             if !evt.is_null() {
                 unsafe { ffi::wpe_view_event(view, evt) };
             }
-        }
+        },
         MouseEventKind::Move => {
             let evt = unsafe {
                 ffi::wpe_event_pointer_move_new(
@@ -204,7 +220,7 @@ pub(super) unsafe fn dispatch_mouse(view: *mut ffi::WPEView, ev: &MouseInput) {
             if !evt.is_null() {
                 unsafe { ffi::wpe_view_event(view, evt) };
             }
-        }
+        },
         kind => {
             if let Some(button) = mouse_button_index(kind) {
                 let ty = if is_mouse_down(kind) {
@@ -231,7 +247,7 @@ pub(super) unsafe fn dispatch_mouse(view: *mut ffi::WPEView, ev: &MouseInput) {
                 }
             }
             // X-buttons and other kinds: silently no-op (MVP scope).
-        }
+        },
     }
 }
 
@@ -264,8 +280,8 @@ pub(super) unsafe fn dispatch_pointer(
                 ty,
                 view,
                 ffi::WPE_INPUT_SOURCE_TOUCHSCREEN,
-                0, // time
-                0, // modifiers
+                0,             // time
+                0,             // modifiers
                 ev.pointer_id, // sequence_id — distinguishes simultaneous touches
                 x,
                 y,
@@ -290,10 +306,12 @@ pub(super) unsafe fn dispatch_pointer(
     } else {
         // Button 1 (left) for Activate/Down; Up uses the same button id.
         // Press count: 1 for Down/Activate, 0 for Up.
-        let press_count = if ty == ffi::WPE_EVENT_POINTER_DOWN { 1 } else { 0 };
-        unsafe {
-            ffi::wpe_event_pointer_button_new(ty, view, source, 0, 0, 1, x, y, press_count)
-        }
+        let press_count = if ty == ffi::WPE_EVENT_POINTER_DOWN {
+            1
+        } else {
+            0
+        };
+        unsafe { ffi::wpe_event_pointer_button_new(ty, view, source, 0, 0, 1, x, y, press_count) }
     };
     if !evt.is_null() {
         unsafe { ffi::wpe_view_event(view, evt) };
@@ -312,7 +330,10 @@ mod tests {
     #[test]
     fn mouse_button_index_left_middle_right() {
         assert_eq!(mouse_button_index(MouseEventKind::LeftButtonDown), Some(1));
-        assert_eq!(mouse_button_index(MouseEventKind::MiddleButtonDown), Some(2));
+        assert_eq!(
+            mouse_button_index(MouseEventKind::MiddleButtonDown),
+            Some(2)
+        );
         assert_eq!(mouse_button_index(MouseEventKind::RightButtonDown), Some(3));
     }
 

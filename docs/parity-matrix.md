@@ -32,7 +32,7 @@ listed in their mode descriptions.
 | Frame transport | Shared D3D11 texture via WGC (`ImportedTexture`) [^win-frame] | CPU snapshot + ScreenCaptureKit → `IOSurface`/`MTLTexture` (`ImportedTexture`) [^mac-frame] | CPU snapshot (`CpuRgba`) via `webkit_web_view_get_snapshot` | CPU snapshot (`CpuRgba`) via `GtkWidgetPaintable` → `GskRenderer::render_texture` → `GdkTextureDownloader`, with legacy `webkit_web_view_get_snapshot` fallback; GPU import ⚠ [^wk6-dmabuf] | DMABUF fds + optional `VkSemaphore` opaque fd (`DmaBufImage`) [^wpe-dcc] |
 | Navigation (load HTML, load URL, wait_for_load) | ✔ | ✔ | ✔ | ✔ | ✔ |
 | Resize at runtime | ✔ | ✔ | ✔ | ✔ | ⚠ [^wpe-resize] |
-| Keyboard input dispatch | ✔ [^win-native-input] | ✔ | ✔ [^gtk-input] | ⚠ [^wk6-input-js-only] | ✔ |
+| Keyboard input dispatch | ✔ [^win-native-input] | ✔ | ✔ [^gtk-input] | ⚠ [^wk6-input-js-only] | ⚠ [^wpe-key-input] |
 | Mouse input dispatch | ✔ [^win-native-input] | ✔ | ✔ [^gtk-input] | ⚠ [^wk6-input-js-only] | ✔ |
 | Pointer input dispatch (pen/stylus) | ✔ | ✔ | ✔ | ⚠ [^wk6-input-js-only] | ✔ |
 | Touch input dispatch | ✘ [^win-touch] | ⚠ [^mac-touch] | ⚠ [^gtk-touch] | ⚠ [^wk6-touch] | ✘ [^wpe-touch] |
@@ -73,13 +73,12 @@ acquire and registers the established `RESOURCE` state at the wgpu HAL
 boundary. See the full command and receipt in
 [`docs/wpe-deployment.md#wgpu-vulkan-pixel-correctness-receipt`](wpe-deployment.md#wgpu-vulkan-pixel-correctness-receipt).
 
-[^wpe-resize]: WPE's headless `WPEToplevelHeadless::resize` vfunc is
-unimplemented in WPEWebKit 2.52.5. `wpe_toplevel_resize` returns TRUE
-but dimensions stay at the construction-time defaults (1024×768). Pick
-the final size at `WpeProducer::new` and do not resize at runtime.
-Honored correctly on hosted (non-headless) WPE targets and on
-WebKitGTK 4.1 / 6.0. See
-[`docs/wpe-deployment.md#toplevel-resize-is-a-no-op`](wpe-deployment.md#toplevel-resize-is-a-no-op).
+[^wpe-resize]: Upstream WPEWebKit 2.52.5 and 2.54.0 implement the headless
+`WPEToplevelHeadless::resize` vfunc. This lane previously observed dimensions
+remaining at the construction-time 1024×768 size, but that observation does
+not establish that the vfunc is absent or that every requested extent is
+ignored. A native returned-extents check is pending; until it lands, select the
+intended initial size in `WpeProducer::new`.
 
 [^wpe-touch]: Touch dispatch through `wpe_view_event` blocks indefinitely on
 headless WPE because its gesture-controller/screen state is absent. The
@@ -87,10 +86,16 @@ producer's tested capability response reports touch unsupported, allowing a
 host to avoid entering the blocking path. Mouse and pen are unaffected. See
 [`docs/wpe-deployment.md#touch-input-hangs`](wpe-deployment.md#touch-input-hangs).
 
-[^wpe-scheme-coverage]: Scheme handler registration ships and matches
-the GTK precedent; runtime smoke is deferred until the cross-backend
-trait test infra covers schemes. Unit tests cover the translation
-layer. See [4c.5.c in the Phase 4 strategy doc](../design_docs/2026-05-15_phase4_strategy.md#L494-L517).
+[^wpe-key-input]: The native T-PC `wpe_input` gate now observes a page-side
+`keydown` with `isTrusted=true`; the current zero-keyval mapping arrives as
+`event.key === "Unidentified"`, so this verifies native event delivery but
+not useful character/key metadata.
+
+[^wpe-scheme-coverage]: The native T-PC `wpe_input` gate now constructs WPE
+with a registered `wpe` scheme, navigates to `wpe://hello`, and observes the
+handler-served page's `chrome.webview.postMessage` receipt. The complete gate
+also passes native input, script-message, cookie, and frame-liveness checks.
+See [4c.5.c in the Phase 4 strategy doc](../design_docs/2026-05-15_phase4_strategy.md#L494-L517).
 
 [^wpe-cursor-coverage]: `mouse-target-changed` → `CursorShape`
 translation ships and is unit-tested; end-to-end runtime coverage

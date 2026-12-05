@@ -48,6 +48,22 @@ impl WebSurfaceProducer for WebKit6Producer {
         Ok(None)
     }
 
+    fn try_acquire_frame_with_transfer(
+        &mut self,
+        transfer: crate::FrameTransfer,
+    ) -> Result<Option<WebSurfaceFrame>, WebSurfaceError> {
+        match transfer {
+            crate::FrameTransfer::GpuOnly => Err(WebSurfaceError::UnsupportedTransfer {
+                requested: transfer,
+                backend: "WebKitGTK 6",
+                reason: "this producer exposes CPU snapshots, not native GPU frames".into(),
+            }),
+            crate::FrameTransfer::PreferGpu | crate::FrameTransfer::CpuOnly => {
+                self.try_capture_cpu_snapshot()
+            },
+        }
+    }
+
     fn load_html(&mut self, html: &str) -> Result<(), WebSurfaceError> {
         WebKit6Producer::load_html(self, html, None);
         Ok(())

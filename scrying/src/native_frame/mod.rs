@@ -109,8 +109,23 @@ impl HostWgpuContext {
 /// Options that control how [`WgpuTextureImporter`] processes each frame.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ImportOptions {
-    /// Currently unused; reserved for future use (e.g. CPU-fallback gates).
+    /// Legacy permission for producer-plus-import helpers to retry a native
+    /// GPU import as a CPU frame plus host upload. `false` maps to
+    /// [`FrameTransfer::GpuOnly`]; `true` maps to [`FrameTransfer::PreferGpu`].
+    /// Kept as the sole public field so existing struct literals remain valid.
     pub allow_copy_fallback: bool,
+}
+
+impl ImportOptions {
+    /// Convert the legacy boolean to the explicit transfer policy used by the
+    /// producer-plus-import entry point.
+    pub const fn transfer(&self) -> crate::FrameTransfer {
+        if self.allow_copy_fallback {
+            crate::FrameTransfer::PreferGpu
+        } else {
+            crate::FrameTransfer::GpuOnly
+        }
+    }
 }
 
 /// A successfully imported wgpu texture, ready for use in a render pipeline.
@@ -633,8 +648,40 @@ pub trait TextureImporter {
     fn import_frame(
         &self,
         frame: NativeFrame,
-        options: &ImportOptions,
+        _options: &ImportOptions,
     ) -> Result<ImportedTexture, InteropError>;
+
+    /// Import one already-acquired frame under a transfer policy. This method
+    /// cannot reacquire a CPU frame after native import fails; use
+    /// [`WgpuTextureImporter::import_from_producer`] for producer-controlled
+    /// `PreferGpu` fallback. Existing importers keep working through this
+    /// default native-frame path; CPU upload is provided by
+    /// [`WgpuTextureImporter`].
+    fn import_surface_frame(
+        &self,
+        frame: crate::WebSurfaceFrame,
+        transfer: crate::FrameTransfer,
+    ) -> Result<ImportedTexture, InteropError> {
+        match frame {
+            crate::WebSurfaceFrame::Native(frame) if transfer != crate::FrameTransfer::CpuOnly => {
+                self.import_frame(frame, &ImportOptions::default())
+            },
+            crate::WebSurfaceFrame::Native(_) => Err(InteropError::UnsupportedTransfer {
+                requested: transfer,
+                frame_kind: "native GPU",
+            }),
+            crate::WebSurfaceFrame::CpuRgba { .. } | crate::WebSurfaceFrame::PngSnapshot { .. } => {
+                Err(InteropError::UnsupportedTransfer {
+                    requested: transfer,
+                    frame_kind: "CPU",
+                })
+            },
+            crate::WebSurfaceFrame::OverlayOnly => Err(InteropError::UnsupportedTransfer {
+                requested: transfer,
+                frame_kind: "overlay-only",
+            }),
+        }
+    }
 }
 
 /// Main entry point. Create one per wgpu device, reuse across frames.
@@ -680,6 +727,252 @@ impl WgpuTextureImporter {
     pub fn host(&self) -> &HostWgpuContext {
         &self.host
     }
+
+    /// Import one frame from a producer using an explicit transfer policy.
+    /// `PreferGpu` requests a native frame first and performs a CPU-frame
+    /// acquisition plus host upload if the producer or host cannot use the
+    /// native import path.
+    pub fn import_from_producer(
+        &self,
+        producer: &mut dyn crate::WebSurfaceProducer,
+        transfer: crate::FrameTransfer,
+    ) -> Result<ImportedTexture, crate::WebSurfaceError> {
+        self.import_from_producer_with_path(producer, transfer)
+            .map(|(texture, _path)| texture)
+    }
+
+    /// Import a producer frame and report the transfer route that actually
+    /// completed. In `PreferGpu`, `Cpu` is returned only after the producer
+    /// supplies CPU pixels and the host upload succeeds.
+    pub fn import_from_producer_with_path(
+        &self,
+        producer: &mut dyn crate::WebSurfaceProducer,
+        transfer: crate::FrameTransfer,
+    ) -> Result<(ImportedTexture, crate::TransferPath), crate::WebSurfaceError> {
+        use crate::{FrameTransfer, WebSurfaceError};
+
+        match transfer {
+            FrameTransfer::GpuOnly => {
+                let frame = producer.acquire_frame_with_transfer(FrameTransfer::GpuOnly)?;
+                let imported = self
+                    .import_surface_frame(frame, FrameTransfer::GpuOnly)
+                    .map_err(WebSurfaceError::from)?;
+                Ok((imported, crate::TransferPath::Gpu))
+            },
+            FrameTransfer::CpuOnly => {
+                let frame = producer.acquire_frame_with_transfer(FrameTransfer::CpuOnly)?;
+                let imported = self
+                    .import_surface_frame(frame, FrameTransfer::CpuOnly)
+                    .map_err(WebSurfaceError::from)?;
+                Ok((imported, crate::TransferPath::Cpu))
+            },
+            FrameTransfer::PreferGpu => {
+                let frame = match producer.acquire_frame_with_transfer(FrameTransfer::PreferGpu) {
+                    Ok(frame) => frame,
+                    Err(
+                        WebSurfaceError::UnsupportedTransfer { .. } | WebSurfaceError::Platform(_),
+                    ) => {
+                        return self.import_cpu_fallback_with_path(producer);
+                    },
+                    Err(error) => return Err(error),
+                };
+                match frame {
+                    crate::WebSurfaceFrame::Native(frame) => {
+                        match self.import_frame(frame, &ImportOptions::default()) {
+                            Ok(imported) => Ok((imported, crate::TransferPath::Gpu)),
+                            Err(
+                                InteropError::Unsupported(_)
+                                | InteropError::UnsupportedTransfer { .. }
+                                | InteropError::BackendMismatch { .. }
+                                | InteropError::UnsupportedSynchronization(_)
+                                | InteropError::Dx12(_)
+                                | InteropError::Metal(_)
+                                | InteropError::Vulkan(_),
+                            ) => self.import_cpu_fallback_with_path(producer),
+                            Err(error) => Err(error.into()),
+                        }
+                    },
+                    frame @ (crate::WebSurfaceFrame::CpuRgba { .. }
+                    | crate::WebSurfaceFrame::PngSnapshot { .. }) => {
+                        let imported = self
+                            .import_surface_frame(frame, FrameTransfer::CpuOnly)
+                            .map_err(WebSurfaceError::from)?;
+                        Ok((imported, crate::TransferPath::Cpu))
+                    },
+                    crate::WebSurfaceFrame::OverlayOnly => {
+                        self.import_cpu_fallback_with_path(producer)
+                    },
+                }
+            },
+        }
+    }
+
+    /// Nonblocking counterpart to [`Self::import_from_producer_with_path`].
+    /// Returns `Ok(None)` while capture is pending, including while a
+    /// `PreferGpu` request is awaiting either its GPU frame or CPU fallback.
+    pub fn try_import_from_producer_with_path(
+        &self,
+        producer: &mut dyn crate::WebSurfaceProducer,
+        transfer: crate::FrameTransfer,
+    ) -> Result<Option<(ImportedTexture, crate::TransferPath)>, crate::WebSurfaceError> {
+        use crate::{FrameTransfer, WebSurfaceError};
+
+        let acquired = match transfer {
+            FrameTransfer::GpuOnly | FrameTransfer::CpuOnly | FrameTransfer::PreferGpu => {
+                producer.try_acquire_frame_with_transfer(transfer)
+            },
+        };
+        let acquired = match acquired {
+            Ok(frame) => frame,
+            Err(WebSurfaceError::NotReady(_)) => None,
+            Err(error) => return Err(error),
+        };
+        let Some(frame) = acquired else {
+            return Ok(None);
+        };
+
+        match transfer {
+            FrameTransfer::GpuOnly => {
+                let imported = self
+                    .import_surface_frame(frame, FrameTransfer::GpuOnly)
+                    .map_err(WebSurfaceError::from)?;
+                Ok(Some((imported, crate::TransferPath::Gpu)))
+            },
+            FrameTransfer::CpuOnly => {
+                let imported = self
+                    .import_surface_frame(frame, FrameTransfer::CpuOnly)
+                    .map_err(WebSurfaceError::from)?;
+                Ok(Some((imported, crate::TransferPath::Cpu)))
+            },
+            FrameTransfer::PreferGpu => match frame {
+                crate::WebSurfaceFrame::Native(frame) => {
+                    match self.import_frame(frame, &ImportOptions::default()) {
+                        Ok(imported) => Ok(Some((imported, crate::TransferPath::Gpu))),
+                        Err(
+                            InteropError::Unsupported(_)
+                            | InteropError::UnsupportedTransfer { .. }
+                            | InteropError::BackendMismatch { .. }
+                            | InteropError::UnsupportedSynchronization(_)
+                            | InteropError::Dx12(_)
+                            | InteropError::Metal(_)
+                            | InteropError::Vulkan(_),
+                        ) => self.try_import_cpu_fallback_with_path(producer),
+                        Err(error) => Err(error.into()),
+                    }
+                },
+                frame @ (crate::WebSurfaceFrame::CpuRgba { .. }
+                | crate::WebSurfaceFrame::PngSnapshot { .. }) => {
+                    let imported = self
+                        .import_surface_frame(frame, FrameTransfer::CpuOnly)
+                        .map_err(WebSurfaceError::from)?;
+                    Ok(Some((imported, crate::TransferPath::Cpu)))
+                },
+                crate::WebSurfaceFrame::OverlayOnly => {
+                    self.try_import_cpu_fallback_with_path(producer)
+                },
+            },
+        }
+    }
+
+    fn try_import_cpu_fallback_with_path(
+        &self,
+        producer: &mut dyn crate::WebSurfaceProducer,
+    ) -> Result<Option<(ImportedTexture, crate::TransferPath)>, crate::WebSurfaceError> {
+        let acquired = producer.try_acquire_frame_with_transfer(crate::FrameTransfer::CpuOnly);
+        let acquired = match acquired {
+            Ok(frame) => frame,
+            Err(crate::WebSurfaceError::NotReady(_)) => None,
+            Err(error) => return Err(error),
+        };
+        let Some(frame) = acquired else {
+            return Ok(None);
+        };
+        let imported = self
+            .import_surface_frame(frame, crate::FrameTransfer::CpuOnly)
+            .map_err(crate::WebSurfaceError::from)?;
+        Ok(Some((imported, crate::TransferPath::Cpu)))
+    }
+
+    /// Compatibility bridge for the legacy `allow_copy_fallback` field.
+    /// `true` selects PreferGpu; `false` is strict GpuOnly. New callers should
+    /// use [`Self::import_from_producer`] with a [`crate::FrameTransfer`].
+    pub fn import_from_producer_with_options(
+        &self,
+        producer: &mut dyn crate::WebSurfaceProducer,
+        options: &ImportOptions,
+    ) -> Result<ImportedTexture, crate::WebSurfaceError> {
+        self.import_from_producer(producer, options.transfer())
+    }
+
+    fn import_cpu_fallback_with_path(
+        &self,
+        producer: &mut dyn crate::WebSurfaceProducer,
+    ) -> Result<(ImportedTexture, crate::TransferPath), crate::WebSurfaceError> {
+        let frame = producer.acquire_frame_with_transfer(crate::FrameTransfer::CpuOnly)?;
+        let imported = self
+            .import_surface_frame(frame, crate::FrameTransfer::CpuOnly)
+            .map_err(crate::WebSurfaceError::from)?;
+        Ok((imported, crate::TransferPath::Cpu))
+    }
+
+    fn upload_cpu_frame(
+        &self,
+        size: PhysicalSize<u32>,
+        pixels: &image::RgbaImage,
+        generation: u64,
+    ) -> Result<ImportedTexture, InteropError> {
+        if size.width == 0 || size.height == 0 {
+            return Err(InteropError::InvalidFrame("CPU frame has zero dimensions"));
+        }
+        if pixels.dimensions() != (size.width, size.height) {
+            return Err(InteropError::InvalidFrame(
+                "CPU pixel dimensions do not match frame metadata",
+            ));
+        }
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let texture = self.host.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("scrying CPU frame upload"),
+            size: wgpu::Extent3d {
+                width: size.width,
+                height: size.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        self.host.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            pixels.as_raw(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.width * 4),
+                rows_per_image: Some(size.height),
+            },
+            wgpu::Extent3d {
+                width: size.width,
+                height: size.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        Ok(ImportedTexture {
+            texture,
+            format,
+            size,
+            generation,
+            consumer_sync: SyncMechanism::None,
+        })
+    }
 }
 
 impl TextureImporter for WgpuTextureImporter {
@@ -700,6 +993,49 @@ impl TextureImporter for WgpuTextureImporter {
         self.synchronizer
             .consumer_ready(&imported, imported.consumer_sync)?;
         Ok(imported)
+    }
+
+    fn import_surface_frame(
+        &self,
+        frame: crate::WebSurfaceFrame,
+        transfer: crate::FrameTransfer,
+    ) -> Result<ImportedTexture, InteropError> {
+        match frame {
+            crate::WebSurfaceFrame::Native(frame) if transfer != crate::FrameTransfer::CpuOnly => {
+                self.import_frame(frame, &ImportOptions::default())
+            },
+            crate::WebSurfaceFrame::Native(_) => Err(InteropError::UnsupportedTransfer {
+                requested: transfer,
+                frame_kind: "native GPU",
+            }),
+            crate::WebSurfaceFrame::CpuRgba {
+                size,
+                pixels,
+                generation,
+            } if transfer != crate::FrameTransfer::GpuOnly => {
+                self.upload_cpu_frame(size, &pixels, generation)
+            },
+            crate::WebSurfaceFrame::PngSnapshot {
+                size,
+                bytes,
+                generation,
+            } if transfer != crate::FrameTransfer::GpuOnly => {
+                let pixels = image::load_from_memory(&bytes)
+                    .map_err(|_| InteropError::InvalidFrame("PNG frame could not be decoded"))?
+                    .into_rgba8();
+                self.upload_cpu_frame(size, &pixels, generation)
+            },
+            crate::WebSurfaceFrame::CpuRgba { .. } | crate::WebSurfaceFrame::PngSnapshot { .. } => {
+                Err(InteropError::UnsupportedTransfer {
+                    requested: transfer,
+                    frame_kind: "CPU",
+                })
+            },
+            crate::WebSurfaceFrame::OverlayOnly => Err(InteropError::UnsupportedTransfer {
+                requested: transfer,
+                frame_kind: "overlay-only",
+            }),
+        }
     }
 }
 

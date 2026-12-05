@@ -13,15 +13,9 @@ pub extern crate wgpu_30 as wgpu;
 #[cfg(feature = "wgpu-30")]
 pub extern crate wgpu_hal_30 as wgpu_hal;
 
-#[cfg(all(
-    feature = "wgpu-29",
-    not(feature = "wgpu-30")
-))]
+#[cfg(all(feature = "wgpu-29", not(feature = "wgpu-30")))]
 pub extern crate wgpu_29 as wgpu;
-#[cfg(all(
-    feature = "wgpu-29",
-    not(feature = "wgpu-30")
-))]
+#[cfg(all(feature = "wgpu-29", not(feature = "wgpu-30")))]
 pub extern crate wgpu_hal_29 as wgpu_hal;
 
 #[cfg(all(
@@ -37,11 +31,7 @@ pub extern crate wgpu_28 as wgpu;
 ))]
 pub extern crate wgpu_hal_28 as wgpu_hal;
 
-#[cfg(not(any(
-    feature = "wgpu-28",
-    feature = "wgpu-29",
-    feature = "wgpu-30"
-)))]
+#[cfg(not(any(feature = "wgpu-28", feature = "wgpu-29", feature = "wgpu-30")))]
 compile_error!(
     "scrying needs one wgpu version feature: enable `wgpu-30` (default), `wgpu-29`, or `wgpu-28`"
 );
@@ -75,6 +65,29 @@ pub use native_frame::{
     ImportedTexture, InteropBackend, InteropError, MetalTextureRef, NativeFrame, NativeFrameKind,
     ProducerCapabilities, SyncMechanism, TextureImporter, UnsupportedReason, WgpuTextureImporter,
 };
+
+/// Preferred path for transferring a web surface into a host wgpu texture.
+///
+/// `PreferGpu` uses native GPU frames when available and allows a CPU frame
+/// upload when the producer or host cannot use that path. `GpuOnly` and
+/// `CpuOnly` are strict and return a typed unsupported-transfer error instead
+/// of silently changing paths.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FrameTransfer {
+    #[default]
+    PreferGpu,
+    GpuOnly,
+    CpuOnly,
+}
+
+/// Path that the producer/importer pair actually used for a completed frame.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum TransferPath {
+    /// A host-owned texture was uploaded from producer CPU pixels.
+    Cpu,
+    /// A producer-native texture was imported into the host device.
+    Gpu,
+}
 
 #[cfg(target_os = "linux")]
 pub use native_frame::dmabuf::{DmaBufDeviceError, build_dmabuf_capable_device};
@@ -346,7 +359,7 @@ impl WebSurfaceCapabilities {
                     reason: "WKWebView producer starts as a NativeChildOverlay. A Metal-backed host may explicitly start ScreenCaptureKit capture; only a successful start changes the live producer capability to ImportedTexture. CpuSnapshot via takeSnapshot: is available independently.",
                     features,
                 }
-            }
+            },
             SystemWebviewBackend::Wpe => {
                 // The mutation below is Linux-only; other targets see an
                 // unused `mut` without the cfg_attr.
@@ -373,22 +386,22 @@ impl WebSurfaceCapabilities {
                             Ok(()) => {
                                 caps.imported_texture = CapabilityStatus::Supported;
                                 caps.preferred_mode = WebSurfaceMode::ImportedTexture;
-                            }
+                            },
                             Err(reason) => {
                                 caps.imported_texture = CapabilityStatus::Unsupported(reason);
                                 caps.preferred_mode = WebSurfaceMode::Unsupported;
-                            }
+                            },
                         }
-                    }
+                    },
                     None => {
                         caps.imported_texture = CapabilityStatus::Unsupported(
                             crate::native_frame::UnsupportedReason::HostBackendUnavailable,
                         );
                         caps.preferred_mode = WebSurfaceMode::Unsupported;
-                    }
+                    },
                 }
                 caps
-            }
+            },
             SystemWebviewBackend::WebKitGtk => linux_webkitgtk_capabilities(),
             SystemWebviewBackend::Unknown => Self {
                 backend: SystemWebviewBackend::Unknown,
@@ -672,6 +685,12 @@ impl WebSurfaceFrame {
 pub enum WebSurfaceError {
     #[error("web surface mode is unsupported: {0}")]
     Unsupported(&'static str),
+    #[error("requested {requested:?} frame transfer is unsupported by {backend}: {reason}")]
+    UnsupportedTransfer {
+        requested: FrameTransfer,
+        backend: &'static str,
+        reason: String,
+    },
     #[error("frame is not ready yet: {0}")]
     NotReady(&'static str),
     #[error(transparent)]
@@ -829,7 +848,7 @@ impl TextInputState {
             "numeric" => return InputPurpose::Numeric,
             "decimal" => return InputPurpose::Decimal,
             "text" => return InputPurpose::Text,
-            _ => {}
+            _ => {},
         }
         match self.input_type.as_str() {
             "search" => InputPurpose::Search,
@@ -1579,10 +1598,50 @@ pub trait WebSurfaceProducer {
     /// produce one.
     fn acquire_frame(&mut self) -> Result<WebSurfaceFrame, WebSurfaceError>;
 
+    /// Acquire a frame under an explicit transfer policy. The default keeps
+    /// existing producers source-compatible and validates the frame returned
+    /// by [`Self::acquire_frame`]; backends with alternate capture routes
+    /// override this to select them before acquiring.
+    fn acquire_frame_with_transfer(
+        &mut self,
+        transfer: FrameTransfer,
+    ) -> Result<WebSurfaceFrame, WebSurfaceError> {
+        let frame = self.acquire_frame()?;
+        let supported = match transfer {
+            FrameTransfer::PreferGpu => !matches!(&frame, WebSurfaceFrame::OverlayOnly),
+            FrameTransfer::GpuOnly => matches!(&frame, WebSurfaceFrame::Native(_)),
+            FrameTransfer::CpuOnly => matches!(
+                &frame,
+                WebSurfaceFrame::CpuRgba { .. } | WebSurfaceFrame::PngSnapshot { .. }
+            ),
+        };
+        if supported {
+            Ok(frame)
+        } else {
+            Err(WebSurfaceError::UnsupportedTransfer {
+                requested: transfer,
+                backend: "selected system-webview producer",
+                reason: "the acquired frame does not provide the requested transfer path".into(),
+            })
+        }
+    }
+
     /// Non-blocking acquire. Returns `Ok(None)` when no fresh frame is
     /// currently queued.
     fn try_acquire_frame(&mut self) -> Result<Option<WebSurfaceFrame>, WebSurfaceError> {
         self.acquire_frame().map(Some)
+    }
+
+    /// Nonblocking acquisition under an explicit transfer policy.
+    /// `Ok(None)` means the requested route has no fresh frame yet.
+    fn try_acquire_frame_with_transfer(
+        &mut self,
+        transfer: FrameTransfer,
+    ) -> Result<Option<WebSurfaceFrame>, WebSurfaceError> {
+        let _ = transfer;
+        Err(WebSurfaceError::Unsupported(
+            "producer does not provide a nonblocking transfer-policy poll",
+        ))
     }
 
     /// Restart a backend capture session after repeated empty non-blocking
@@ -2002,7 +2061,10 @@ mod tests {
             CapabilityStatus::Partial(_)
         ));
         assert_eq!(caps.features.pointer_input, CapabilityStatus::Supported);
-        assert!(matches!(caps.features.touch_input, CapabilityStatus::Partial(_)));
+        assert!(matches!(
+            caps.features.touch_input,
+            CapabilityStatus::Partial(_)
+        ));
         assert_eq!(caps.features.find_in_page, CapabilityStatus::Supported);
         assert_eq!(caps.features.pdf_rendering, CapabilityStatus::Supported);
         assert_eq!(caps.features.profile_isolation, CapabilityStatus::Supported);

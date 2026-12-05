@@ -33,10 +33,11 @@ Status values, applied per row:
 - n/a — capability doesn't apply at this layer (browser-shell
   consumers handle it themselves)
 
-Cross-platform: every row also notes whether the slice would need
-matching work on Windows (WebView2 + WGC) and Linux (WPE primary,
-WebKitGTK fallback). "?" means we haven't audited the equivalent
-yet.
+Cross-platform: each status is scoped to its named backend. "?" means the
+operation has not received a matching native runtime check; capability
+declarations alone do not close a row when the operation has a page-visible,
+storage, or capture effect. Linux backends are split out in the detailed
+[backend parity matrix](../docs/parity-matrix.md).
 
 ---
 
@@ -60,7 +61,7 @@ WPE remains unimplemented.
 | Capability | macOS | Windows | Linux | Notes |
 | --- | --- | --- | --- | --- |
 | History controls (reload / stop / back / forward) | ✅ | ✅ | ? | Trait methods on `WebSurfaceProducer` |
-| New-window / popup intercept | ✅ | ✅ | ? | `NavigationEvent::NewWindowRequested { url }`; Windows covered by `demo-win --popup-test` |
+| New-window / popup intercept | ✅ | ✅ | ⚠ | GTK 4.1 `demo-linux --popup-test` observed `NewWindowRequested`; its capability response was corrected to Supported. GTK 6 and WPE report Unsupported |
 | Process-failure recovery | ✅ | ✅ | ? | `NavigationEvent::ContentProcessTerminated`; Windows covered by `demo-win --process-test` |
 | Tab-state serialize / restore | ✅ | 🚫 | ? | macOS round-trips WebKit's opaque `interactionState` bytes. Windows has same-named methods for cross-platform call sites, but WebView2 exposes no equivalent opaque blob: `serialize_interaction_state()` returns `None`, `restore_interaction_state(...)` returns `Unsupported`, and hosts should restore URL/history/form state explicitly |
 | Page Visibility / occlusion sync | ✅ | ✅ | ⏳ | `set_visible(bool)` cascades through `NSView::setHidden:` on macOS and `ICoreWebView2Controller::SetIsVisible` on Windows. Windows page-observed state is covered by `demo-win --visibility-test`. Distinct from the SPI-only `_setSuspended:` / hard pause paths |
@@ -70,19 +71,19 @@ WPE remains unimplemented.
 
 | Capability | macOS | Windows | Linux | Notes |
 | --- | --- | --- | --- | --- |
-| Mouse + scroll wheel (with modifiers) | ✅ | ✅ | ? | Scroll wheel carries location + `CGEventFlags` |
-| Pointer / touch / pen synthesis | ✅ | ✅ | ? | macOS has no public direct-touch synthesis API — events arrive at JS as `pointerType: "mouse"`; Windows uses WebView2 `SendPointerInput` |
-| Keyboard + IME (composition) | ✅ | 🟡 | ? | Normally focused CompositionController inputs receive real hardware keyboard and Win32 `SendInput`; the earlier timeout was a smoke focus bug, corrected in the Windows target record. `send_keyboard_input` uses CDP. `--ime-bridge-test` proves focused editable/caret state -> winit candidate area -> CDP composition/commit, including password suppression, multiline geometry, offset/DPI mapping, and blur/navigation cancellation. Shared-root multi-pane real keyboard and mouse are recorded as verified; multi-pane wheel, IME, and automated `SendInput` remain unexercised. Capture-only/offscreen host input needs its own acceptance. Full TSF parity remains open. Hidden child HWND focus alone does not deliver DOM keyboard. Window-to-Visual remains rejected as a no-overlay target. See [Windows target](2026-05-11_windows_webview2_target.md#multi-webview-scope) |
-| Cursor-change events (host mirrors WebKit cursor) | ✅ | ✅ | ? | macOS polls `NSCursor.currentSystemCursor`; Windows listens to WebView2 `CursorChanged` |
+| Mouse + scroll wheel (with modifiers) | ✅ | ✅ | ⚠ | GTK 4.1 native mouse passed `demo-linux --input-test`; WPE mouse and wheel receipts pass; GTK 6 input is JS-synthesized (`isTrusted=false`) |
+| Pointer / touch / pen synthesis | ✅ | ✅ | ⚠ | WPE pointer and pen paths work, but headless touch dispatch blocks; GTK 4.1 exposes partial native/mouse-shaped pointer paths; GTK 6 uses untrusted JS synthesis. See [backend parity matrix](../docs/parity-matrix.md) |
+| Keyboard + IME (composition) | ✅ | 🟡 | ⚠ | GTK 4.1 `--input-test` delivered trusted key events and `--ime-test` verified focus/caret observability; GTK 6 `--input-test` delivered untrusted JS-synthesized keys. WPE's native gate observed a trusted keydown with `key="Unidentified"`, so usable key metadata remains open; Linux IME preedit remains partial |
+| Cursor-change events (host mirrors WebKit cursor) | ✅ | ✅ | ⚠ | GTK 4.1 `--cursor-test` observed Pointer; WPE exposes native cursor changes; GTK 6 did not receive a headed cursor-change test |
 | Drag-and-drop *in* (file / URL → page) | ✅ | ✅ | ⏳ | macOS and Windows emit `NavigationEvent::DropDetected` via a document drop bridge; Windows also has OLE `IDataObject` drag-enter / over / leave / drop helpers. Trait-level `send_drag_input` reports that Windows requires the concrete OLE data-object path. Windows bridge observability is covered by `demo-win --drop-test` |
-| Drag-and-drop *out* (page content → host) | 🚫 | ? | ⏳ | macOS path is `_WK*` SPI |
+| Drag-and-drop *out* (page content → host) | 🚫 | ✅ 2026-12-05 native OLE page drag reached an external `IDropTarget`; the host owns the OLE target and Scry emits no `DragStarting`/`IDataObject` event | ⏳ | macOS path is `_WK*` SPI; WebView2 defaults provide page-originated OLE drag-out, but the portable Scry event surface does not expose its payload |
 | Context-menu interception | ✅ | ✅ | ? | macOS uses a document bridge and optional default-menu suppression. Windows registers native WebView2 `ContextMenuRequested` plus a deterministic document bridge covered by `--context-test`; producer settings control the default menu |
 
 ## Capture & rendering
 
 | Capability | macOS | Windows | Linux | Notes |
 | --- | --- | --- | --- | --- |
-| Overlay vs imported-texture mode | ✅ | ✅ | ? | Capability-driven via `WebSurfaceMode` |
+| Overlay vs imported-texture mode | ✅ | ✅ | ✅ | GTK 4.1/6 produce CPU frames; WPE produces DMABUF GPU frames. WPE Vulkan import passed native pixel sampling; GTK transfer modes passed `--transfer-test` |
 | Source-rect crop to webview region | ✅ | ✅ | ? | macOS via per-frame Metal blit; Apple ignores `sourceRect` for single-window filters |
 | Chrome (title-bar) offset honored | ✅ | n/a | n/a | Window-frame top-left coords; macOS-specific because SCK captures full window |
 | Resize correctness (dim-match guard) | ✅ | ✅ | ? | macOS rejects stale pre-resize SCK samples; Windows drops WGC frames whose `ContentSize` no longer matches the producer size after resize/restart churn |
@@ -100,31 +101,31 @@ WPE remains unimplemented.
 | Capability | macOS | Windows | Linux | Notes |
 | --- | --- | --- | --- | --- |
 | Settings application (zoom / UA / JS / inspectable) | ✅ | ✅ | ? | `apply_settings(&WebSurfaceSettings)` |
-| Custom URL schemes | ✅ | ✅ | ? | `WkWebViewProducer::new_with_url_schemes` on macOS; `WebView2CompositionProducer::register_virtual_host_handler` on Windows, covered by `demo-win --routing-test` |
-| Per-profile data store | ✅ | ✅ | ? | `WKWebsiteDataStore::dataStoreForIdentifier:` (macOS 14+) |
+| Custom URL schemes | ✅ | ✅ | ✅ | GTK 4.1 `--scheme-test` and GTK 6 `--scheme-test` each served a live page through the registered scheme; WPE has a native scheme handler |
+| Per-profile data store | ✅ | ✅ | ⚠ | GTK 4.1/6 `--profile-test` verified cookie isolation across separate data directories and producer recreation. WPE is ephemeral and provides no persistent-profile isolation |
 | Incognito / non-persistent profile | ✅ | ✅ | ? | `WkWebViewProducerConfig::non_persistent` on macOS; `WebView2CompositionConfig::non_persistent` creates an InPrivate CompositionController on Windows and is covered by `demo-win --incognito-test` |
 | Multi-instance verification (cross-talk isolation) | ✅ | 🟡 | ? | Windows profile smoke proves sequential recreation with the same `user_data_dir`; `--multi-view-test` proves separate-HWND producers. Same-HWND producers share one `CompositionRoot` via `new_attached`; independent roots on one HWND are forbidden by DComp. The Windows target records shared-root mouse and real keyboard acceptance; multi-pane wheel, IME, and automated `SendInput` remain unexercised. Per-producer rehosting from a shared root is rejected by the current API |
-| Cookie store (read / write / delete) | ✅ | ✅ | ? | Wraps `WKHTTPCookieStore` on macOS and WebView2 `ICoreWebView2CookieManager` on Windows |
+| Cookie store (read / write / delete) | ✅ | ✅ | ✅ | GTK 4.1/6 `--cookie-test` round-tripped and deleted a cookie; WPE's native input smoke independently passes cookie operations |
 | Cookie / storage *change events* | ✅ | 🟡 | ⏳ | macOS uses `cookiesDidChangeInCookieStore:` for page writes, `Set-Cookie` headers, and host writes. Windows fires pulses for host `set_cookie` / `delete_cookie`, page-side `document.cookie` writes, and native `Set-Cookie` response headers via `WebResourceResponseReceived`; broader storage-change observation remains open |
 
 ## Browser-shape UX
 
 | Capability | macOS | Windows | Linux | Notes |
 | --- | --- | --- | --- | --- |
-| Find-in-page (with options) | ✅ | ✅ | ? | macOS: `find_in_page` + `poll_find_match`; Windows: native `ICoreWebView2Find` with match count, covered by `demo-win --find-test` |
-| Page-to-PDF rendering | ✅ | ✅ | ? | macOS: `request_pdf` + `poll_pdf`; Windows: native `PrintToPdfStream`, covered by `demo-win --pdf-test` |
+| Find-in-page (with options) | ✅ | ✅ | 🚫 | GTK 4.1, GTK 6, and WPE native capability responses report Unsupported; no Linux implementation is exposed |
+| Page-to-PDF rendering | ✅ | ✅ | 🚫 | GTK 4.1, GTK 6, and WPE native capability responses report Unsupported; no Linux implementation is exposed |
 | Print / `Cmd+P` (interactive) | ✅ | ✅ | ⏳ | macOS uses `NSPrintOperation`; Windows `print()` invokes WebView2's browser print UI via `ShowPrintUI`. Interactive cancellation is host/user driven and not smoke-tested |
 | Auth challenges (events + host-driven disposition) | ✅ | ✅ | ? | Option A (events) + Option B (`set_auth_handler`) both shipped; Windows covers WebView2 `BasicAuthenticationRequested` with `demo-win --auth-test` |
 | Auth during downloads (mid-stream / post-promotion) | ✅ | 🟡 | ? | `WKDownloadDelegate::download:didReceiveAuthenticationChallenge:` routes through the same shared auth handler as page-load auth. Windows WebView2 exposes Basic auth at the WebView level; active download URL matching reports `AuthSource::Download` when possible |
 | Permission handlers (camera / mic / orientation) | ✅ | ✅ | ? | `set_permission_handler` returns `Allow` / `Deny` / `Prompt`; Windows maps camera / microphone / sensor prompts and is covered by `demo-win --permission-test` |
 | WebRTC capture lifecycle observability | ✅ | ✅ | ⏳ | JS user-script monkey-patches `navigator.mediaDevices.getUserMedia`, tracks `track.ended`; emits `NavigationEvent::MediaCaptureStateChanged { audio_active_tracks, video_active_tracks }`. Windows bridge/event path is covered by `demo-win --media-test` |
 | Title-changed notifications | ✅ | ✅ | ? | KVO on `WKWebView::title` |
-| Downloads pipeline (id-correlated, host destination, cancel, resume) | ✅ | ✅ | ? | Windows has `DownloadId`, `set_download_handler`, `cancel_download`, live `pause_download` / `resume_download(id)` / `can_resume_download(id)`, progress, finish/cancel events, and `demo-win --download-test`. Offline `resume_data` blobs remain macOS/WebKit-only; Windows cancellations report `resume_data: None` |
+| Downloads pipeline (id-correlated, host destination, cancel, resume) | ✅ | ✅ | ⚠ | GTK 4.1/6 `--download-test` observed start/finish and verified the downloaded payload. Linux resume-data parity was not exercised; WPE is not covered by these GTK tests |
 | Context-menu requested event | ✅ | ✅ | ? | macOS and Windows emit `NavigationEvent::ContextMenuRequested`; Windows registers native WebView2 `ContextMenuRequested` and a deterministic document bridge covered by `demo-win --context-test` |
 | Content blocking (`WKContentRuleList` / AdBlock-shape) | ✅ | 🚫 | ⏳ | macOS has `compile_and_apply_content_rule_list(id, json)` / `clear_all_content_rule_lists`; WebView2 has request events and filters, but no public `WKContentRuleList`-style compiled rule-list engine. Windows currently exposes virtual-host app routing only, not a portable adblock-shape blocker |
 | Spellcheck / autocorrect controls | ✅ | 🚫 | ? | macOS best-effort `spellcheck_override` injects standard `spellcheck` attributes. The bound WebView2 API exposes no producer-level spellcheck/autocorrect setting; page-authored `spellcheck` attributes remain the portable path |
 | Autofill / Keychain integration | ✅ | ✅ | ⏳ | macOS is system-driven through Keychain/AppKit. Windows exposes `set_password_autosave_enabled` and `set_general_autofill_enabled` over WebView2 `ICoreWebView2Settings4`; `demo-win --browser-test` toggles both. Profile isolation follows the selected WebView2 user-data directory / InPrivate controller |
-| DevTools / Web Inspector remote attach | 📐 | ✅ | ? | macOS has `setInspectable(true)` wired (macOS 13.3+) but the Safari → Develop attach flow needs documentation; Windows has `open_devtools_window` |
+| DevTools / Web Inspector remote attach | 📐 | ✅ | ⚠ | GTK 4.1 advertises DevTools support; GTK 6 reports Unsupported. The Linux remote-attach UI path was not opened in this run |
 
 ---
 

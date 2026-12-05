@@ -8,10 +8,12 @@ the app's macOS **Screen Recording** permission and an explicit successful
 `start_capture` call. One-shot CPU snapshots do not require that permission.
 
 **Linux WPE:** the producer is headless and requires WPEWebKit development
-libraries plus a Vulkan-capable GPU bootstrap in a Wayland session. Choose the
-final size at construction because headless resize is a no-op. Touch dispatch
-can block, persistent browser profiles are unavailable, only one WPE producer
-is supported per process, and WPE has no native child-overlay or web-process
+libraries plus a Vulkan-capable GPU bootstrap in a Wayland session. The
+headless backend implements a resize vfunc, though this lane has observed
+fixed-size output on its installed deployment; choose the final size at
+construction until returned extents are qualified. Touch dispatch can block,
+persistent browser profiles are unavailable, only one WPE producer is
+supported per process, and WPE has no native child-overlay or web-process
 recovery path. See the [WPE deployment
 constraints](../docs/wpe-deployment.md#constraints-before-installing) before
 setup.
@@ -66,6 +68,52 @@ The shared contract:
 - `PlatformWebSurfaceProducer` / `PlatformWebSurfaceConfig` — cfg-selected aliases for the current target platform's primary concrete producer and config. Linux selects the WPE producer type; the `wpe` feature enables its runtime FFI. Its shared-fd DCC DMABUF path is pixel-verified on AMD Renoir/RADV.
 - `OverlayOnlyProducer` — conservative fallback when no capture backend is available.
 
+## Frame transfer policy
+
+Use the transfer-aware producer/importer entry point when a host needs to
+select or constrain the path into its wgpu device:
+
+```rust,ignore
+let imported = importer.import_from_producer(&mut producer, FrameTransfer::PreferGpu)?;
+```
+
+`FrameTransfer::PreferGpu` requests a native frame first and performs CPU
+acquisition plus host texture upload when the producer or native import path
+is unavailable. A pending active native stream reports `NotReady` so the
+caller can continue polling instead of receiving stale CPU pixels. `GpuOnly`
+and `CpuOnly` are strict. A mismatch returns
+`WebSurfaceError::UnsupportedTransfer` or `InteropError::UnsupportedTransfer`;
+neither strict mode silently takes the other path. `TextureImporter::import_surface_frame`
+accepts an already-acquired frame and cannot retry producer capture, so use
+`WgpuTextureImporter::import_from_producer` when PreferGpu fallback is wanted.
+Use `import_from_producer_with_path` when the host must know the completed
+route: it returns `(ImportedTexture, TransferPath::{Gpu,Cpu})`, with `Cpu`
+reported only after the actual fallback upload succeeds. The legacy
+`import_from_producer` keeps its `ImportedTexture` return shape and delegates
+to the tagged call.
+Event-loop consumers can use `try_import_from_producer_with_path`; it returns
+`None` while capture is pending and keeps PreferGpu fallback nonblocking.
+Producers without a safe nonblocking transfer route return a typed unsupported
+error from the new poll API. `try_acquire_frame` retains its existing behavior
+for compatibility.
+Legacy producer/importer entry points preserve their pre-policy behavior.
+
+Producer choices map to the available paths:
+
+- WebView2: GPU-only WGC texture, or CPU-only PNG snapshot decoded to RGBA.
+- WKWebView: GPU-only after explicit ScreenCaptureKit startup; CPU-only uses
+  `takeSnapshot:`. Startup remains native-overlay by default.
+- WebKitGTK 4.1 and 6.0: CPU-only snapshot. GPU-only returns typed unsupported
+  because these producers do not expose an importable native texture.
+- WPE: GPU-only DMABUF, or CPU-only `wpe_buffer_import_to_pixels` for supported
+  ARGB/XRGB DMABUF and ARGB SHM buffers. The active buffer/runtime may reject
+  CPU import, which is surfaced as typed unsupported.
+
+The legacy `ImportOptions` struct stays source-compatible. Its
+`allow_copy_fallback: false` value maps to GpuOnly and `true` maps to PreferGpu
+on `import_from_producer_with_options`; existing `import_frame(frame, &options)`
+calls keep their prior behavior.
+
 Platform selection is intentionally split:
 
 - **scrying owns backend selection.** Platform modules, concrete producer aliases, and engine dependencies are `cfg(target_os = ...)` gated, so a Windows build selects WebView2, a macOS build selects WKWebView, and a Linux build selects the WPE type without compiling the other engine paths. Add `wpe` for the live WPEPlatform producer; without it the alias is a compile-only shell. WebKitGTK 4.1 and 6.0 remain opt-in Linux alternatives.
@@ -96,7 +144,7 @@ Per-platform producer modules:
 | --- | --- | --- | --- |
 | Windows | [`webview2_composition_producer`] | **Implemented.** Reference implementation; runtime-driven by [`demo-scrying-winit`]. | WebView2 CompositionController → `Windows.UI.Composition.Visual` → `Windows.Graphics.Capture` → shared D3D11 NT-handle texture → `wgpu` D3D12 import. |
 | macOS | [`wkwebview_producer`] | **Implemented.** Runtime-driven by [`demo-mac`]. Slices A–N + the `MetalTextureRef` import path all exercised end-to-end. See [`design_docs/2026-05-07_platform_ceilings.md`](../design_docs/2026-05-07_platform_ceilings.md). | `WKWebView` hosted in NSView → `ScreenCaptureKit` stream bound to the host window → `CMSampleBuffer` → `IOSurfaceRef` → `MTLTexture` (via `MTLDevice::newTextureWithDescriptor:iosurface:plane:`) → `wgpu` Metal import (via `wgpu::hal::metal::Device::texture_from_raw`). |
-| Linux | [`wpe_producer`], [`webkitgtk_producer`], [`webkit6_producer`] | **Implemented behind backend features.** `wpe` enables the headless WPEPlatform producer; its wgpu 30 DMABUF path is pixel-verified on AMD Renoir/RADV. WebKitGTK 4.1 and 6.0 are CPU-snapshot alternatives. Their `try_acquire_frame` path is deliberately non-blocking and returns `None`; call `acquire_frame` when a blocking CPU snapshot is acceptable. | `WPEWebView` + `WPEViewBackendDMABuf` → `DmaBufImage` → Graft's host-side Vulkan import. |
+| Linux | [`wpe_producer`], [`webkitgtk_producer`], [`webkit6_producer`] | **Implemented behind backend features.** `wpe` enables the headless WPEPlatform producer; its wgpu 30 DMABUF path is pixel-verified on AMD Renoir/RADV. WebKitGTK 4.1 and 6.0 provide asynchronous CPU snapshot polling for `CpuOnly` / `PreferGpu`; strict `GpuOnly` is refused. | `WPEWebView` + `WPEViewBackendDMABuf` → `DmaBufImage` → Graft's host-side Vulkan import. |
 
 ## Capability matrix
 
@@ -162,7 +210,7 @@ The lower-level building blocks live in [`windows_capture`]:
 
 ## Fallbacks
 
-`NativeChildOverlay` remains the normal native-overlay fallback on every platform. macOS supports `CpuSnapshot` end-to-end via `WKWebView.takeSnapshot` (synchronous via `capture_cpu_snapshot`, non-blocking via `request_snapshot` / `poll_snapshot`). WPE does not provide that tier; the WebKitGTK 4.1 and 6.0 alternatives do.
+`NativeChildOverlay` remains the normal native-overlay fallback on every platform. macOS supports `CpuSnapshot` end-to-end via `WKWebView.takeSnapshot` (synchronous via `capture_cpu_snapshot`, non-blocking via `request_snapshot` / `poll_snapshot`). WPE can also produce CPU pixels through `wpe_buffer_import_to_pixels` when the active buffer format is supported; unsupported formats return a typed error. WebKitGTK 4.1 and 6.0 provide snapshot tiers as well.
 
 `CpuSnapshot` is useful for diagnostics, thumbnails, and low-frequency preview paths, but it is not the target for interactive composited web surfaces.
 

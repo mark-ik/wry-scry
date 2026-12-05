@@ -78,12 +78,12 @@ fn map_graft_error(error: grafting::InteropError) -> InteropError {
     match error {
         grafting::InteropError::BackendMismatch { expected, actual } => {
             InteropError::BackendMismatch { expected, actual }
-        }
+        },
         grafting::InteropError::InvalidFrame(message) => InteropError::InvalidFrame(message),
         grafting::InteropError::Vulkan(message) => InteropError::Vulkan(message),
         grafting::InteropError::Unsupported(_) => {
             InteropError::Unsupported(UnsupportedReason::NativeImportNotYetImplemented)
-        }
+        },
         other => InteropError::Vulkan(other.to_string()),
     }
 }

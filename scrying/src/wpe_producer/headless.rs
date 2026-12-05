@@ -283,31 +283,24 @@ fn duplicate_plane_fds(
 /// Connect the `WPEView::buffer-rendered` frame seam.
 ///
 /// `view_obj` is the [`glib::Object`] view of the `WPEView`; `view` is the raw
-/// pointer (needed to call `wpe_view_buffer_released`); `sink` is a clone of the
-/// producer's [`FrameSink`](super::producer::FrameSink). The closure downcasts
-/// each rendered buffer to `WPEBufferDMABuf`, `dup()`s its plane fds into a
-/// producer-owned [`DmaBufImage`], releases WPE's buffer immediately, and
-/// submits the image to the shared sink (stamping the next generation).
-///
-/// Non-DMABUF buffers are released back to WPE and dropped (we only import the
-/// DMABUF contract). The connection persists on the underlying GObject for as
-/// long as the view is alive.
-pub(super) fn connect_buffer_rendered(
-    view_obj: &glib::Object,
-    view: *mut ffi::WPEView,
-    sink: super::producer::FrameSink,
-) {
+/// pointer; `sink` is a clone of the producer's [`FrameSink`](super::producer::FrameSink).
+/// The closure duplicates native plane fds and retains one GObject reference
+/// to the current WPE buffer for a synchronous CPU fallback. WPE's headless
+/// view owns buffer-release notification and releases the previous committed
+/// buffer before delivering the next `buffer-rendered` callback; Scry never
+/// calls `wpe_view_buffer_released` itself. The connection persists on the
+/// underlying GObject for as long as the view is alive.
+pub(super) fn connect_buffer_rendered(view_obj: &glib::Object, sink: super::producer::FrameSink) {
     use glib::translate::ToGlibPtr;
 
     // GType of WPEBufferDMABuf, resolved once and captured by the closure so the
     // per-frame downcast is a cheap `is_a` check.
     let dmabuf_gtype: glib::Type = unsafe { from_glib(ffi::wpe_buffer_dma_buf_get_type()) };
+    let shm_gtype: glib::Type = unsafe { from_glib(ffi::wpe_buffer_shm_get_type()) };
 
-    // The `view` raw pointer is `Copy` and moved into the closure; the closure
-    // is `'static` (no borrow of `view_obj`). WPE invokes `buffer-rendered` on
+    // The closure is `'static` (no borrow of `view_obj`). WPE invokes `buffer-rendered` on
     // the view's affine main context (the same thread the producer pumps), so
     // sharing the raw pointer here is sound for this single-threaded model.
-    let raw_view = view as usize;
     view_obj.connect_closure(
         "buffer-rendered",
         false,
@@ -315,18 +308,52 @@ pub(super) fn connect_buffer_rendered(
             let raw_buf: *mut ffi::WPEBuffer =
                 ToGlibPtr::<*mut glib::gobject_ffi::GObject>::to_glib_none(&buffer).0
                     as *mut ffi::WPEBuffer;
-            let view = raw_view as *mut ffi::WPEView;
-
-            if !buffer.type_().is_a(dmabuf_gtype) {
-                // Not a DMABUF buffer — hand it straight back to WPE.
-                unsafe { ffi::wpe_view_buffer_released(view, raw_buf) };
+            if sink
+                .cpu_requested
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                if let Ok(mut slot) = sink.pending_wpe_buffer.lock() {
+                    slot.take();
+                }
+                let cpu_frame = unsafe {
+                    buffer_to_cpu_frame(
+                        raw_buf,
+                        buffer.type_().is_a(dmabuf_gtype),
+                        buffer.type_().is_a(shm_gtype),
+                    )
+                };
+                match cpu_frame {
+                    Ok(frame) => sink.submit_cpu(frame),
+                    Err(error) => sink.submit_cpu_error(error),
+                }
                 return;
             }
 
-            let raw_dmabuf = raw_buf as *mut ffi::WPEBufferDMABuf;
-            let image = unsafe { dmabuf_to_image(raw_dmabuf, raw_buf) };
-            // Hand WPE's buffer back immediately; we own dup'd fds now.
-            unsafe { ffi::wpe_view_buffer_released(view, raw_buf) };
+            let is_dmabuf = buffer.type_().is_a(dmabuf_gtype);
+            let is_shm = buffer.type_().is_a(shm_gtype);
+            if !is_dmabuf && !is_shm {
+                if let Ok(mut slot) = sink.pending_wpe_buffer.lock() {
+                    slot.take();
+                }
+                return;
+            }
+
+            let image = if is_dmabuf {
+                let raw_dmabuf = raw_buf as *mut ffi::WPEBufferDMABuf;
+                unsafe { dmabuf_to_image(raw_dmabuf, raw_buf) }
+            } else {
+                None
+            };
+            let mut retained = match sink.pending_wpe_buffer.lock() {
+                Ok(slot) => slot,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            *retained = Some(super::producer::PendingWpeBuffer {
+                buffer: buffer.clone(),
+                is_dmabuf,
+                is_shm,
+            });
+            drop(retained);
 
             if let Some(mut image) = image {
                 image.set_generation(
@@ -338,6 +365,115 @@ pub(super) fn connect_buffer_rendered(
             }
         }),
     );
+}
+
+/// Copy one readable current WPE buffer into tightly packed RGBA. WPE 2.54's
+/// pixel API supports GBM-backed ARGB/XRGB DMABUFs
+/// and ARGB SHM buffers; unsupported builds/formats return a runtime error.
+pub(super) unsafe fn buffer_to_cpu_frame(
+    buffer: *mut ffi::WPEBuffer,
+    is_dmabuf: bool,
+    is_shm: bool,
+) -> Result<super::producer::CpuFrame, String> {
+    use std::ffi::CStr;
+    use std::slice;
+
+    if !is_dmabuf && !is_shm {
+        return Err("WPE buffer type has no CPU pixel import implementation".into());
+    }
+    let width = unsafe { ffi::wpe_buffer_get_width(buffer) };
+    let height = unsafe { ffi::wpe_buffer_get_height(buffer) };
+    if width <= 0 || height <= 0 {
+        return Err(format!(
+            "WPE buffer has invalid dimensions {width}x{height}"
+        ));
+    }
+    // DRM_FORMAT_ARGB8888 and DRM_FORMAT_XRGB8888 as DRM FourCC values.
+    const DRM_FORMAT_ARGB8888: u32 = 0x3432_5241;
+    const DRM_FORMAT_XRGB8888: u32 = 0x3432_5258;
+    // WPE_PIXEL_FORMAT_ARGB8888 is the sole WPE SHM pixel format.
+    const WPE_PIXEL_FORMAT_ARGB8888: i32 = 0;
+    let opaque_alpha = if is_dmabuf {
+        let dmabuf = buffer as *mut ffi::WPEBufferDMABuf;
+        match unsafe { ffi::wpe_buffer_dma_buf_get_format(dmabuf) } {
+            DRM_FORMAT_ARGB8888 => false,
+            DRM_FORMAT_XRGB8888 => true,
+            other => return Err(format!("WPE DMABUF FourCC {other:#x} is not CPU-readable")),
+        }
+    } else {
+        let shm = buffer as *mut ffi::WPEBufferSHM;
+        let format = unsafe { ffi::wpe_buffer_shm_get_format(shm) };
+        if format != WPE_PIXEL_FORMAT_ARGB8888 {
+            return Err(format!("WPE SHM format {format} is not CPU-readable"));
+        }
+        false
+    };
+
+    let mut error = std::ptr::null_mut();
+    let bytes = unsafe { ffi::wpe_buffer_import_to_pixels(buffer, &mut error) };
+    if bytes.is_null() {
+        let detail = if error.is_null() {
+            "WPE returned no pixel buffer".to_string()
+        } else {
+            let message = unsafe { (*error).message };
+            let detail = if message.is_null() {
+                "WPE pixel import failed".to_string()
+            } else {
+                unsafe { CStr::from_ptr(message) }
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            unsafe { glib::ffi::g_error_free(error) };
+            detail
+        };
+        return Err(detail);
+    }
+    let mut length = 0usize;
+    let data = unsafe { glib::ffi::g_bytes_get_data(bytes, &mut length) } as *const u8;
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| "WPE pixel dimensions overflow host address space".to_string())?;
+    if data.is_null() || length != expected {
+        return Err(format!(
+            "WPE pixel import returned {length} bytes, expected {expected}"
+        ));
+    }
+    let source = unsafe { slice::from_raw_parts(data, length) };
+    let mut rgba = vec![0; length];
+    for (src, dst) in source.chunks_exact(4).zip(rgba.chunks_exact_mut(4)) {
+        // ARGB8888/XRGB8888 are little-endian BGRA/BGRX byte order.
+        dst[0] = src[2];
+        dst[1] = src[1];
+        dst[2] = src[0];
+        dst[3] = if opaque_alpha { 255 } else { src[3] };
+    }
+    let pixels = image::RgbaImage::from_raw(width as u32, height as u32, rgba)
+        .ok_or_else(|| "WPE CPU pixel dimensions did not match the returned data".to_string())?;
+    Ok(super::producer::CpuFrame {
+        size: dpi::PhysicalSize::new(width as u32, height as u32),
+        pixels,
+        generation: 0,
+    })
+}
+
+/// Snapshot the retained current buffer without pumping the GLib context.
+/// This must run synchronously after a native import failure, before the host
+/// can pump a later `buffer-rendered` event that advances WPE's committed
+/// buffer. The retained GObject reference is dropped after the pixel copy;
+/// release notification remains owned by the WPE headless view.
+pub(super) fn take_retained_buffer_cpu_frame(
+    sink: &super::producer::FrameSink,
+) -> Option<Result<super::producer::CpuFrame, String>> {
+    use glib::translate::ToGlibPtr;
+
+    let pending = match sink.pending_wpe_buffer.lock() {
+        Ok(mut slot) => slot.take(),
+        Err(poisoned) => poisoned.into_inner().take(),
+    }?;
+    let raw_buf: *mut ffi::WPEBuffer =
+        ToGlibPtr::<*mut glib::gobject_ffi::GObject>::to_glib_none(&pending.buffer).0 as *mut _;
+    Some(unsafe { buffer_to_cpu_frame(raw_buf, pending.is_dmabuf, pending.is_shm) })
 }
 
 #[cfg(test)]

@@ -29,13 +29,24 @@ mod native_gate {
     use scrying::wpe_producer::{WpeProducer, WpeProducerConfig};
     use scrying::{
         KeyEventKind, KeyboardInput, MouseEventKind, MouseInput, NativeFrame, NavigationEvent,
-        PointerDevice, PointerEventKind, PointerInput, WebSurfaceFrame, WebSurfaceProducer,
+        PointerDevice, PointerEventKind, PointerInput, UrlSchemeHandlerFn, UrlSchemeResponse,
+        WebSurfaceFrame, WebSurfaceProducer,
     };
 
     pub(super) fn run() {
         // --- 1. Stand up the producer ---
         let config = WpeProducerConfig::new(PhysicalSize::new(256, 256), std::env::temp_dir());
-        let mut producer = match WpeProducer::new(config) {
+        let scheme_handler: UrlSchemeHandlerFn = std::sync::Arc::new(|uri| UrlSchemeResponse {
+            mime_type: "text/html".to_string(),
+            body: format!(
+                "<body><script>window.chrome.webview.postMessage('scheme served: {uri}');</script></body>"
+            )
+            .into_bytes(),
+            headers: Vec::new(),
+        });
+        let mut schemes = std::collections::HashMap::new();
+        schemes.insert("wpe".to_string(), scheme_handler);
+        let mut producer = match WpeProducer::new_with_url_schemes(config, schemes) {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("SKIP: WpeProducer::new failed (no display / GPU?): {e}");
@@ -61,6 +72,9 @@ mod native_gate {
                  document.addEventListener('pointerup', function(e) { report('up', e); }, true);\
                  document.addEventListener('mouseup', function(e) { report('up', e); }, true);\
                  document.addEventListener('wheel', function(e) { report('scroll', e); }, true);\
+                 document.addEventListener('keydown', function(e) {\
+                     window.chrome.webview.postMessage('wpe-key:' + e.key + ':trusted=' + e.isTrusted);\
+                 }, true);\
                  window.chrome.webview.postMessage('wpe-input:ready');\
              })();\
              </script>\
@@ -136,6 +150,12 @@ mod native_gate {
                 .send_keyboard_input(make_keyboard(KeyEventKind::Up, keycode))
                 .expect("send_keyboard_input up");
         }
+        let key_receipt = wait_for_message_prefix(&producer, "wpe-key:");
+        assert!(
+            key_receipt.contains("trusted=true"),
+            "expected native WPE keydown DOM receipt, got {key_receipt:?}"
+        );
+        eprintln!("input smoke: page received native keydown: {key_receipt}");
 
         // Vertical scroll.
         producer
@@ -189,15 +209,8 @@ mod native_gate {
         // pollute later assertions.
         while producer.poll_navigation_event().is_some() {}
 
-        let msg = producer.wait_for_web_message(std::time::Duration::from_secs(2));
-        assert_eq!(
-            msg.as_deref(),
-            Some("hi from page"),
-            "expected the page's chrome.webview.postMessage to round-trip back as 'hi from page' \
-         (got {:?}); this verifies the script_message::install signal closure + the \
-         chrome.webview shim injection are wired correctly end-to-end.",
-            msg
-        );
+        let msg = wait_for_message_prefix(&producer, "hi from page");
+        assert_eq!(msg, "hi from page");
         eprintln!(
             "input smoke: chrome.webview.postMessage round-trip = {:?}",
             msg
@@ -248,6 +261,15 @@ mod native_gate {
         producer
             .delete_cookie(&probe)
             .expect("delete_cookie round-trip");
+
+        // --- 4c.5.c — registered URI scheme serves a live page ---
+        producer
+            .navigate_to_url("wpe://hello", std::time::Duration::from_secs(5))
+            .expect("navigate_to_url for registered WPE scheme");
+        while producer.poll_navigation_event().is_some() {}
+        let scheme_message = wait_for_message_prefix(&producer, "scheme served: wpe://hello");
+        assert_eq!(scheme_message, "scheme served: wpe://hello");
+        eprintln!("input smoke: custom WPE URI scheme round-trip = {scheme_message:?}");
 
         // --- 5. Verify the renderer is still alive after the input sequence ---
         //

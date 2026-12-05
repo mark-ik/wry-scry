@@ -436,16 +436,14 @@ deployment can ship WPE + `wpebackend-fdo`. WebKitGTK 6.0 follows
 GNOME's GTK 4 trajectory as that ecosystem catches up. Pick the
 feature that matches your packaging.
 
-**Current scrying state (post-Phase 2a):**
-[`webkitgtk_producer`](../scrying/src/webkitgtk_producer/) is **shipping**
-on the `webkitgtk-fallback` feature — offscreen WebView,
-`webkit_web_view_get_snapshot` → `CpuRgba`, navigate + resize +
-load-event signal handlers wired. The
-[`demo-linux`](../demo-linux/) workspace member exercises the path
-end-to-end on a Wayland session.
-[`wpe_producer`](../scrying/src/wpe_producer.rs) is still the
-DMABUF scaffold pending Phase 4 (FFI bridge + Vulkan import).
-WebKitGTK 6.0 (`gtk4` + `webkit6` siblings) is deferred to Phase 5+.
+**Current scrying state:** WebKitGTK 4.1, WebKitGTK 6.0, and WPE are
+implemented. The original Phase 2a/4/5 labels below are historical landing
+references, not current project status. Runtime checks on T-PC Fedora 44 on
+2026-12-05 now cover native GTK 4.1 and GTK 6 input/cookies/schemes/profile
+isolation/downloads, GTK 4.1 popups/cursor/IME-focus/DOM drop, WPE custom URI
+schemes and input, and WPE Vulkan import plus CPU fallback. Rows still marked
+`?` remain without a matching runtime check; see
+[`docs/parity-matrix.md`](../docs/parity-matrix.md) for backend-specific caveats.
 
 ---
 
@@ -456,33 +454,34 @@ baseline**. Every row that's `?` on a platform is a gap to close;
 every row marked `—` is structurally not on that platform.
 
 Linux ships three co-equal WebKit-family backends; each gets its own
-column. WebKitGTK 4.1 reflects Phase 2a (post-2026-05-14). WebKitGTK
-6.0 and WPE remain `?` pending Phase 5+ and Phase 4 respectively.
+column. `?` means no matching native runtime check has established that
+operation; a static capability declaration does not replace a DOM, storage,
+or capture-effect test.
 
 | Capability | Windows WV2 | macOS WKWebView | Linux WebKitGTK 4.1 | Linux WebKitGTK 6.0 | Linux WPE |
 | --- | --- | --- | --- | --- | --- |
-| Imported GPU texture per frame | ✅ 0.1.0 | ✅ 0.4.0 | — (CPU-snapshot tier today) | — (CPU-snapshot tier today) | ? |
-| Resize / offset | ✅ | ✅ 0.4.0 | ✅ Phase 2a | ✅ Phase 5 first slice | ? |
-| Navigate (URL + HTML) | ✅ 0.2.0 | ✅ 0.4.0 | ✅ Phase 2a | ✅ Phase 5 first slice | ? |
+| Imported GPU texture per frame | ✅ 0.1.0 | ✅ 0.4.0 | — (CPU-snapshot tier today) | — (CPU-snapshot tier today) | ✅ 2026-12-05 WPE/Vulkan pixel gate, 4096 sampled pixels within ±8 |
+| Resize / offset | ✅ | ✅ 0.4.0 | ✅ Phase 2a | ✅ Phase 5 first slice | ? WPE 2.52.5/2.54.0 implement resize vfunc; returned extents still being checked against prior fixed-size observation |
+| Navigate (URL + HTML) | ✅ 0.2.0 | ✅ 0.4.0 | ✅ Phase 2a | ✅ Phase 5 first slice | ✅ 2026-12-05 native WPE navigation and custom-scheme page |
 | Reload / Stop / Back / Forward | ✅ | ✅ | ✅ Phase 2b | ? | ? |
-| Mouse forwarding (buttons + move + leave) | ✅ 0.2.0 | ✅ 0.4.0 | ✅ Phase 2c (native `GdkEvent` via `gtk_main_do_event`, page handlers see `isTrusted = true`) | ? | ? |
-| Scroll wheel forwarding | ✅ 0.2.0 | ✅ 0.4.0 | ✅ Phase 2c (native `GdkEventScroll`, smooth-scroll path) | ? | ? |
-| Touch + pen forwarding | ✅ | ✅ 0.4.x (mouse-shaped JS pointer events) | 🟡 Phase 2c (mouse-shaped native `GdkEvent`; true `EventTouch` per-sequence tracking deferred) | ? | ? |
-| Keyboard forwarding (basic) | 🟡 (CDP-backed `send_keyboard_input` works in pure visual hosting; Window-to-Visual input passes but exposes visible child HWNDs) | ✅ 0.4.0 | ✅ Phase 2c (native `GdkEventKey`, keyval via `gdk_unicode_to_keyval`, `isTrusted = true`) | ? | ? |
+| Mouse forwarding (buttons + move + leave) | ✅ 0.2.0 | ✅ 0.4.0 | ✅ Phase 2c (native `GdkEvent` via `gtk_main_do_event`, page handlers see `isTrusted = true`) | ⚠ 2026-12-05 `--input-test` delivered mousedown/up as untrusted JS events | ✅ 2026-12-05 native WPE pointer/mouse receipt |
+| Scroll wheel forwarding | ✅ 0.2.0 | ✅ 0.4.0 | ✅ Phase 2c (native `GdkEventScroll`, smooth-scroll path) | ⚠ 2026-12-05 `--input-test` delivered wheel `deltaY=-16`, `isTrusted=false` | ✅ 2026-12-05 native WPE wheel receipt |
+| Touch + pen forwarding | ✅ | ✅ 0.4.x (mouse-shaped JS pointer events) | 🟡 Phase 2c (mouse-shaped native `GdkEvent`; true `EventTouch` per-sequence tracking deferred) | ⚠ JS PointerEvent path; native touch not implemented | ⚠ pen is supported; headless touch dispatch blocks indefinitely |
+| Keyboard forwarding (basic) | 🟡 (CDP-backed `send_keyboard_input` works in pure visual hosting; Window-to-Visual input passes but exposes visible child HWNDs) | ✅ 0.4.0 | ✅ Phase 2c (native `GdkEventKey`, keyval via `gdk_unicode_to_keyval`, `isTrusted = true`) | ⚠ 2026-12-05 `--input-test` delivered keydown as untrusted JS event | ⚠ 2026-12-05 page observed native `keydown` with `isTrusted=true`, but key is `Unidentified` |
 | IME (CJK / non-Latin) | 🟡 (baseline host-owned bridge proven: focused editable/caret events -> winit IME area -> CDP composition/commit; full TSF text-store parity remains future work) | ✅ 0.4.0 (via NSTextInputClient) | 🟡 Phase 2e (focused-editable state observability via JS user-script: TextInputFocused / TextInputChanged / TextInputBlurred with full TextInputState; `send_text(str)` inherent commit-forwards per-char as isTrusted-true native key events; full `GtkIMContext` preedit bridge still pending) | ? | ? |
 | Drag-and-drop into webview | ✅ (concrete OLE `IDataObject` helpers; trait reports data-object requirement) | — capture (SPI-blocked) / ✅ overlay (auto) | 🟡 Phase 2e (JS `DragEvent` synthesis; `event.dataTransfer.files` is empty because there's no real drag source. Native `GdkEventDND` deferred — requires a `GdkDragContext` we can't fabricate without a drag origin widget) | ? | ? |
 | Focus management | ✅ 0.2.0 | ✅ 0.4.0 | ✅ Phase 2b (`Widget::grab_focus` + JS `document.body.focus()`) | ? | ? |
 | Cursor-change reporting | ✅ | ✅ 0.4.0 | ✅ Phase 2e (semantic `CursorShape` from WebKit's `mouse-target-changed` hit-test context; covers Pointer / Text / Default) | ? | ? |
-| Navigation events (start/source/complete) | ✅ 0.2.0 | ✅ 0.4.0 | ✅ Phase 2b (`poll_navigation_event` draining FIFO from `load-changed` / `load-failed`) | ? | ? |
+| Navigation events (start/source/complete) | ✅ 0.2.0 | ✅ 0.4.0 | ✅ Phase 2b (`poll_navigation_event` draining FIFO from `load-changed` / `load-failed`) | ? | ✅ 2026-12-05 WPE input gate observed successful Completed navigation |
 | Title-changed event | ✅ 0.2.0 | ✅ 0.4.0 (KVO) | ✅ Phase 2b (`notify::title` signal → `NavigationEvent::TitleChanged`) | ? | ? |
-| JS messaging (bidirectional) | ✅ 0.2.0 | ✅ 0.4.0 | ✅ Phase 2b (script-message handler + injected `window.chrome.webview` shim; round-trip verified by `demo-linux --scripted`) | ? | ? |
-| PNG / CPU snapshot | ✅ 0.2.0 | ✅ 0.4.0 (CPU RGBA) | ✅ Phase 2a (CpuRgba) + ✅ Phase 2b (`capture_snapshot_png`) | ✅ Phase 5 first slice (CpuRgba via `webkit_web_view_get_snapshot` → `gdk::Texture::download` → un-premultiplied RGBA; opacity=0 window kept mapped so WebKit's renderer engages) | ? (`get_snapshot`) |
+| JS messaging (bidirectional) | ✅ 0.2.0 | ✅ 0.4.0 | ✅ Phase 2b (script-message handler + injected `window.chrome.webview` shim; round-trip verified by `demo-linux --scripted`) | ✅ 2026-12-05 `--scripted` host/page round-trip | ✅ 2026-12-05 native WPE page/host messages in `wpe_input` |
+| PNG / CPU snapshot | ✅ 0.2.0 | ✅ 0.4.0 (CPU RGBA) | ✅ Phase 2a (CpuRgba) + ✅ Phase 2b (`capture_snapshot_png`) | ✅ 2026-12-05 CPU transfer gate and snapshot | ✅ 2026-12-05 WPE `wpe_buffer_import_to_pixels` CPU upload |
 | Settings (zoom, UA, JS, devtools) | ✅ | ✅ | 🟡 Phase 2b (zoom / JS-enabled / devtools / UA via `WebKitSettings`; default context menus + accelerator keys + inactive scheduling policy don't map onto WebKitGTK 4.1 settings cleanly) | ? | ? |
-| Profile / cookie API / storage | ✅ | ✅ 0.4.0 (per-profile UUID + cookie API) | ✅ Phase 2d (data_dir-rooted `WebsiteDataManager`; per-URI `request_cookies_for_url` / `set_cookie` / `delete_cookie` on `CookieManager`) | ? | ? |
-| Custom URL schemes | ✅ (virtual hosts) | ✅ | ✅ Phase 2d (`new_with_url_schemes` constructor; `WebContext::register_uri_scheme` + `URISchemeResponse` with content-type, status, and extra `MessageHeaders`) | ? | ? |
-| Downloads | 🟡 (live pause/resume; no portable resume-data blob) | ✅ | 🟡 Phase 2d (DownloadStarted / DownloadProgress / DownloadFinished events; producer-picked destination under `data_dir/downloads/`; per-download cancel + host destination handler are future-add) | ? | ? |
-| New-window / popup intercept | ✅ | ✅ | ✅ Phase 2d (`connect_create` returns `None` to suppress; surfaces `NavigationEvent::NewWindowRequested`; verified via `target="_blank"` anchor + isTrusted-true native click) | ? | ? |
-| Process-failure recovery | ✅ | ✅ | 🟡 Phase 2d (`connect_web_process_terminated` wired → `NavigationEvent::ContentProcessTerminated`; runtime verification deferred — needs a deliberate web-process crash harness) | ? | ? |
+| Profile / cookie API / storage | ✅ | ✅ 0.4.0 (per-profile UUID + cookie API) | ✅ Phase 2d; native persistent isolation test | ✅ 2026-12-05 `--cookie-test` and `--profile-test` | ⚠ cookie operations work; WPE NetworkSession is ephemeral, persistent isolation unsupported |
+| Custom URL schemes | ✅ (virtual hosts) | ✅ | ✅ Phase 2d; native scheme page test | ✅ 2026-12-05 `--scheme-test` | ✅ 2026-12-05 `wpe://hello` served and observed by the native input gate |
+| Downloads | 🟡 (live pause/resume; no portable resume-data blob) | ✅ | 🟡 Phase 2d; native download payload test | ✅ 2026-12-05 `--download-test` verified payload | ? (WPE API exists; no matching native download-effect check in this lane) |
+| New-window / popup intercept | ✅ | ✅ | ✅ Phase 2d; native popup request test | 🚫 WebKitGTK 6.0 reports popup interception unsupported | 🚫 WPE reports popup interception unsupported |
+| Process-failure recovery | ✅ | ✅ | 🟡 Phase 2d event hook; deliberate crash recovery still needs a runtime harness | 🚫 GTK 6 capability response reports Unsupported | 🚫 WPE capability response reports Unsupported |
 | **Cross-API GPU sync** | explicit D3D12 fence when supplied; barrier fallback | MTLSharedEvent signal + producer wait | — (CpuRgba; no native frame) | DMABUF + future sync (Phase 5+) | VkSemaphore (explicit, Phase 4) |
 | Pre-composition extraction | — | — | — | — | ✅ (only platform) |
 | Sub-iframe / sub-frame capture | — | — | — | — | — |

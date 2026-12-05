@@ -45,6 +45,22 @@ impl WebSurfaceProducer for WebKitGtkProducer {
         Ok(None)
     }
 
+    fn try_acquire_frame_with_transfer(
+        &mut self,
+        transfer: crate::FrameTransfer,
+    ) -> Result<Option<WebSurfaceFrame>, WebSurfaceError> {
+        match transfer {
+            crate::FrameTransfer::GpuOnly => Err(WebSurfaceError::UnsupportedTransfer {
+                requested: transfer,
+                backend: "WebKitGTK",
+                reason: "this producer exposes CPU snapshots, not native GPU frames".into(),
+            }),
+            crate::FrameTransfer::PreferGpu | crate::FrameTransfer::CpuOnly => {
+                self.try_capture_cpu_snapshot()
+            },
+        }
+    }
+
     fn load_html(&mut self, html: &str) -> Result<(), WebSurfaceError> {
         WebKitGtkProducer::load_html(self, html, None);
         Ok(())
@@ -144,7 +160,7 @@ impl WebSurfaceProducer for WebKitGtkProducer {
             Err(_) => {
                 self.run_input_js(&input::mouse_event_js(event));
                 Ok(())
-            }
+            },
         }
     }
 
@@ -154,7 +170,7 @@ impl WebSurfaceProducer for WebKitGtkProducer {
             Err(_) => {
                 self.run_input_js(&input::pointer_event_js(event));
                 Ok(())
-            }
+            },
         }
     }
 
@@ -167,7 +183,7 @@ impl WebSurfaceProducer for WebKitGtkProducer {
                     self.run_input_js(&js);
                 }
                 Ok(())
-            }
+            },
         }
     }
 
@@ -261,7 +277,7 @@ impl WebSurfaceProducer for WebKitGtkProducer {
             Some(inspector) => {
                 inspector.show();
                 Ok(())
-            }
+            },
             None => Err(WebSurfaceError::Platform(
                 "WebKitGTK WebView has no inspector".into(),
             )),

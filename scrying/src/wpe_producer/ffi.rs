@@ -10,7 +10,7 @@
 //! `gobject_ffi` re-export. Signatures verified against WPEWebKit 2.52.3
 //! headers under /usr/include/wpe-webkit-2.0.
 
-use glib::ffi::GType;
+use glib::ffi::{GBytes, GError, GType};
 use std::os::raw::{c_char, c_int};
 
 #[repr(C)]
@@ -27,6 +27,10 @@ pub struct WPEBuffer {
 }
 #[repr(C)]
 pub struct WPEBufferDMABuf {
+    _opaque: [u8; 0],
+}
+#[repr(C)]
+pub struct WPEBufferSHM {
     _opaque: [u8; 0],
 }
 #[repr(C)]
@@ -201,11 +205,14 @@ unsafe extern "C" {
 
     // WPEView frame lifecycle — release a buffer back to the producer once
     // scrying has finished importing it (used in later tasks).
-    pub fn wpe_view_buffer_released(view: *mut WPEView, buffer: *mut WPEBuffer);
 
     // Generic WPEBuffer geometry.
     pub fn wpe_buffer_get_width(buffer: *mut WPEBuffer) -> c_int;
     pub fn wpe_buffer_get_height(buffer: *mut WPEBuffer) -> c_int;
+    pub fn wpe_buffer_import_to_pixels(
+        buffer: *mut WPEBuffer,
+        error: *mut *mut GError,
+    ) -> *mut GBytes;
 
     // WPEBufferDMABuf — the DMABUF-backed frame contract scrying imports
     // through wgpu's Vulkan external-memory path.
@@ -216,6 +223,10 @@ unsafe extern "C" {
     pub fn wpe_buffer_dma_buf_get_offset(buffer: *mut WPEBufferDMABuf, plane: u32) -> u32;
     pub fn wpe_buffer_dma_buf_get_stride(buffer: *mut WPEBufferDMABuf, plane: u32) -> u32;
     pub fn wpe_buffer_dma_buf_get_modifier(buffer: *mut WPEBufferDMABuf) -> u64;
+
+    // WPEBufferSHM and the shared pixel-import path.
+    pub fn wpe_buffer_shm_get_type() -> GType;
+    pub fn wpe_buffer_shm_get_format(buffer: *mut WPEBufferSHM) -> c_int;
 
     // Ephemeral network session — passed as the WebView's `network-session`
     // construct property so an implicit on-disk WebsiteDataStore isn't

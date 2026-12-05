@@ -112,9 +112,7 @@ For hosts that want a system webview rendered inside their own pipeline:
 
 ```toml
 [dependencies]
-scrying = "0.7"
-
-# The supported host row is wgpu 30.
+wgpu = "30"
 scrying = { version = "0.7", default-features = false, features = ["wgpu-30"] }
 ```
 
@@ -136,6 +134,18 @@ cargo run -p demo-linux           # WebKitGTK 4.1; bash scripts/test-linux.sh
 cargo run -p demo-linux6          # WebKitGTK 6.0
 cargo run -p demo-wpe             # WPE (see docs/wpe-deployment.md)
 ```
+
+Frame producers and importers accept `FrameTransfer::{PreferGpu, GpuOnly,
+CpuOnly}`. `PreferGpu` tries the native texture path, then asks the producer
+for CPU pixels and uploads them if native acquisition or import is unavailable.
+`GpuOnly` and `CpuOnly` are strict and return a typed refusal instead of
+silently switching paths. `WgpuTextureImporter::import_from_producer_with_path`
+also reports the completed path as `TransferPath::{Gpu,Cpu}`. Event-loop hosts
+can use `try_import_from_producer_with_path`, which returns `None` while a
+capture or fallback is pending. macOS still starts
+in its visible native overlay
+mode; live GPU frames require explicit ScreenCaptureKit startup and Screen
+Recording permission.
 
 Deeper documentation: [`scrying/README.md`](scrying/README.md) (producer
 contract and GPU sync), [`docs/parity-matrix.md`](docs/parity-matrix.md),

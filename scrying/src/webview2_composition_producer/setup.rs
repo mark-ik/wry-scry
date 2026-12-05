@@ -564,6 +564,7 @@ impl WebView2CompositionProducer {
             capture_samples_received: AtomicU64::new(0),
             capture_samples_consumed: AtomicU64::new(0),
             capture_stale_frames_dropped: AtomicU64::new(0),
+            pending_snapshot: None,
             nav_event_queue,
             web_message_queue,
             web_surface_event_queue,

@@ -43,6 +43,9 @@ pub struct WebKit6Producer {
     pub(crate) offset: (f32, f32),
     pub(crate) frame_timeout: std::time::Duration,
     pub(crate) generation: Cell<u64>,
+    pub(crate) async_snapshot: Rc<RefCell<Option<Result<webkit6::gdk::Texture, String>>>>,
+    pub(crate) snapshot_in_flight: Cell<bool>,
+    pub(crate) snapshot_size: Cell<PhysicalSize<u32>>,
     pub(crate) nav_state: Rc<RefCell<NavState>>,
     /// FIFO of incoming `window.webkit.messageHandlers.scry.postMessage`
     /// payloads from page JS. Drained by
@@ -176,6 +179,9 @@ impl WebKit6Producer {
             offset: config.offset,
             frame_timeout: config.frame_timeout,
             generation: Cell::new(0),
+            async_snapshot: Rc::new(RefCell::new(None)),
+            snapshot_in_flight: Cell::new(false),
+            snapshot_size: Cell::new(config.size),
             nav_state,
             web_messages,
             cursor_shape,

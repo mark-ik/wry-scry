@@ -58,7 +58,9 @@ pub(crate) fn linux_wpe_capabilities() -> WebSurfaceCapabilities {
             native_child_overlay: CapabilityStatus::Unsupported(
                 UnsupportedReason::PlatformNotImplemented,
             ),
-            cpu_snapshot: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
+            cpu_snapshot: CapabilityStatus::Partial(
+                "WPEPlatform can import its current ARGB/XRGB buffers to CPU pixels when the system WebKit build has GBM support; other formats or builds return UnsupportedTransfer.",
+            ),
             supported_frames: vec![NativeFrameKind::DmaBufImage],
             reason: "WPE is the Linux primary backend: a headless WPEDisplay + WebKitWebView produces DmaBufImage frames, and a compatible wgpu Vulkan host imports them through Graft.",
             features: wpe_features(),
@@ -118,9 +120,7 @@ fn wpe_features() -> WebSurfaceFeatureCapabilities {
             pointer_input: CapabilityStatus::Partial(
                 "WPE does not emit Enter, Leave, or CaptureChanged pointer events through its native mapping.",
             ),
-            touch_input: CapabilityStatus::Unsupported(
-                UnsupportedReason::PlatformNotImplemented,
-            ),
+            touch_input: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
             ime: CapabilityStatus::Partial(
                 "WPE exposes host keyboard/commit and caret observability, but does not forward native preedit text.",
             ),
@@ -129,7 +129,9 @@ fn wpe_features() -> WebSurfaceFeatureCapabilities {
             profile_isolation: CapabilityStatus::Unsupported(
                 UnsupportedReason::PlatformNotImplemented,
             ),
-            process_recovery: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
+            process_recovery: CapabilityStatus::Unsupported(
+                UnsupportedReason::PlatformNotImplemented,
+            ),
             accessibility: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
             degradation_reasons: vec![
                 "WPE has no portable PNG page-snapshot operation.",
@@ -171,7 +173,10 @@ mod tests {
             caps.features.pointer_input,
             CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented)
         ));
-        assert!(matches!(caps.features.touch_input, CapabilityStatus::Unsupported(_)));
+        assert!(matches!(
+            caps.features.touch_input,
+            CapabilityStatus::Unsupported(_)
+        ));
     }
 
     #[cfg(feature = "wpe")]
@@ -181,18 +186,31 @@ mod tests {
         assert_eq!(caps.preferred_mode, WebSurfaceMode::ImportedTexture);
         assert_eq!(caps.imported_texture, CapabilityStatus::Supported);
         assert_eq!(caps.supported_frames, vec![NativeFrameKind::DmaBufImage]);
+        assert!(matches!(caps.cpu_snapshot, CapabilityStatus::Partial(_)));
         assert!(matches!(
             caps.features.pointer_input,
             CapabilityStatus::Partial(_)
         ));
-        assert!(matches!(caps.features.touch_input, CapabilityStatus::Unsupported(_)));
-        assert!(matches!(caps.features.find_in_page, CapabilityStatus::Unsupported(_)));
-        assert!(matches!(caps.features.pdf_rendering, CapabilityStatus::Unsupported(_)));
+        assert!(matches!(
+            caps.features.touch_input,
+            CapabilityStatus::Unsupported(_)
+        ));
+        assert!(matches!(
+            caps.features.find_in_page,
+            CapabilityStatus::Unsupported(_)
+        ));
+        assert!(matches!(
+            caps.features.pdf_rendering,
+            CapabilityStatus::Unsupported(_)
+        ));
         assert!(matches!(
             caps.features.profile_isolation,
             CapabilityStatus::Unsupported(_)
         ));
-        assert!(matches!(caps.features.process_recovery, CapabilityStatus::Unsupported(_)));
+        assert!(matches!(
+            caps.features.process_recovery,
+            CapabilityStatus::Unsupported(_)
+        ));
         assert!(matches!(caps.features.ime, CapabilityStatus::Partial(_)));
         assert_eq!(caps.features.script.execute, CapabilityStatus::Supported);
         assert_eq!(caps.features.script.result, CapabilityStatus::Supported);
