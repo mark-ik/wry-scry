@@ -46,10 +46,10 @@ pub(crate) fn validate_platform_composition_focus_hwnd(
                 summary.panes
             );
             return Ok(());
-        }
+        },
         Err(error) => {
             println!("demo-win: composition-focus-hwnd: hidden failed: {error}");
-        }
+        },
     }
 
     let visible = run_focus_hwnd_case(parent_hwnd, host, true, "visible-1x1");
@@ -145,7 +145,7 @@ fn run_focus_hwnd_case(
                 println!(
                     "demo-win: composition-focus-hwnd:{label}: pane {index} physical SendInput failed: {error}"
                 );
-            }
+            },
         }
         send_raw_keyboard_text(&pane.producer, &expected)?;
         wait_for_keyboard_value(

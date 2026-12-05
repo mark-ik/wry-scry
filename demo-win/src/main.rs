@@ -62,10 +62,9 @@ use smokes::input::{
 };
 #[cfg(target_os = "windows")]
 use smokes::network::{
-    validate_platform_basic_auth, validate_platform_downloads, validate_platform_permissions,
-    validate_platform_hidden_navigation, validate_platform_process_failure_recovery,
-    validate_platform_virtual_host_routing,
-    validate_platform_visibility,
+    validate_platform_basic_auth, validate_platform_downloads, validate_platform_hidden_navigation,
+    validate_platform_permissions, validate_platform_process_failure_recovery,
+    validate_platform_virtual_host_routing, validate_platform_visibility,
 };
 #[cfg(target_os = "windows")]
 use smokes::profile::{
@@ -88,6 +87,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         state: None,
         pending_keyboard_test,
         keyboard_ready_at: None,
+        #[cfg(target_os = "windows")]
+        stress_started_at: None,
+        #[cfg(target_os = "windows")]
+        stress_last_heartbeat: None,
+        #[cfg(target_os = "windows")]
+        stress_failures: 0,
+        #[cfg(target_os = "windows")]
+        stress_last_frames: 0,
+        #[cfg(target_os = "windows")]
+        stress_last_messages: 0,
     };
     Ok(event_loop.run_app(&mut app)?)
 }
@@ -112,6 +121,7 @@ struct Cli {
     pixel_test: bool,
     keyboard_test: bool,
     cdp_input_test: bool,
+    touch_test: bool,
     accelerator_test: bool,
     ime_bridge_test: bool,
     composition_focus_hwnd_test: bool,
@@ -126,6 +136,7 @@ struct Cli {
     capture_test: bool,
     scale_test: bool,
     multi_pane_input_test: bool,
+    stress_test: bool,
 }
 
 impl Cli {
@@ -151,6 +162,7 @@ impl Cli {
                 "--pixel-test" => cli.pixel_test = true,
                 "--keyboard-test" => cli.keyboard_test = true,
                 "--cdp-input-test" => cli.cdp_input_test = true,
+                "--touch-test" => cli.touch_test = true,
                 "--accelerator-test" => cli.accelerator_test = true,
                 "--ime-bridge-test" => cli.ime_bridge_test = true,
                 "--composition-focus-hwnd-test" => cli.composition_focus_hwnd_test = true,
@@ -165,6 +177,7 @@ impl Cli {
                 "--capture-test" => cli.capture_test = true,
                 "--scale-test" => cli.scale_test = true,
                 "--multi-pane-input-test" => cli.multi_pane_input_test = true,
+                "--stress-test" => cli.stress_test = true,
                 _ => eprintln!("demo-win: unknown arg: {arg}"),
             }
         }
@@ -189,6 +202,7 @@ impl Cli {
             || self.pixel_geometry_test
             || self.pixel_test
             || self.cdp_input_test
+            || self.touch_test
             || self.accelerator_test
             || self.ime_bridge_test
             || self.composition_focus_hwnd_test
@@ -213,6 +227,16 @@ struct App {
     pending_keyboard_test: bool,
     #[cfg(target_os = "windows")]
     keyboard_ready_at: Option<std::time::Instant>,
+    #[cfg(target_os = "windows")]
+    stress_started_at: Option<std::time::Instant>,
+    #[cfg(target_os = "windows")]
+    stress_last_heartbeat: Option<std::time::Instant>,
+    #[cfg(target_os = "windows")]
+    stress_failures: u64,
+    #[cfg(target_os = "windows")]
+    stress_last_frames: u64,
+    #[cfg(target_os = "windows")]
+    stress_last_messages: u64,
 }
 
 struct AppState {
@@ -233,6 +257,8 @@ struct AppState {
     text_input_active: bool,
     text_input_state: Option<scrying::TextInputState>,
     last_cursor_shape: Option<scrying::CursorShape>,
+    #[cfg(target_os = "windows")]
+    stress_messages: u64,
     #[cfg(target_os = "windows")]
     multi_pane: Option<multi_pane::MultiPaneSession>,
 }
@@ -256,15 +282,20 @@ impl ApplicationHandler for App {
                     self.keyboard_ready_at =
                         Some(std::time::Instant::now() + std::time::Duration::from_millis(250));
                 }
+                #[cfg(target_os = "windows")]
+                if self.cli.stress_test {
+                    println!("SCRY_STRESS_PID={}", std::process::id());
+                    self.stress_last_heartbeat = Some(std::time::Instant::now());
+                }
                 self.state = Some(state);
-            }
+            },
             Err(error) => {
                 eprintln!("demo-win: initialization failed: {error}");
                 event_loop.exit();
                 if one_shot {
                     std::process::exit(1);
                 }
-            }
+            },
         }
     }
 
@@ -283,7 +314,7 @@ impl ApplicationHandler for App {
                         renderer.resize(new_size);
                     }
                 }
-            }
+            },
             #[cfg(target_os = "windows")]
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 if let Some(state) = self.state.as_mut() {
@@ -296,13 +327,14 @@ impl ApplicationHandler for App {
                         renderer.resize(new_size);
                     }
                 }
-            }
+            },
             #[cfg(target_os = "windows")]
             WindowEvent::RedrawRequested => {
                 if let Some(state) = self.state.as_mut() {
                     if let Some(renderer) = state.renderer.as_mut() {
                         if let Err(error) = renderer.render() {
                             eprintln!("demo-win: render failed: {error}");
+                            self.stress_failures = self.stress_failures.saturating_add(1);
                         }
                     }
                     drain_composition_events(state);
@@ -310,7 +342,7 @@ impl ApplicationHandler for App {
                         session.drain_messages();
                     }
                 }
-            }
+            },
             #[cfg(target_os = "windows")]
             WindowEvent::Ime(ime) => {
                 if let Some(state) = self.state.as_mut() {
@@ -318,7 +350,7 @@ impl ApplicationHandler for App {
                         eprintln!("demo-win: IME bridge failed: {error}");
                     }
                 }
-            }
+            },
             #[cfg(target_os = "windows")]
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(state) = self.state.as_mut() {
@@ -338,7 +370,7 @@ impl ApplicationHandler for App {
                         forward_mouse_to_composition(state, scrying::MouseEventKind::Move, 0);
                     }
                 }
-            }
+            },
             #[cfg(target_os = "windows")]
             WindowEvent::MouseInput {
                 state: btn_state,
@@ -352,27 +384,27 @@ impl ApplicationHandler for App {
                         (MouseButton::Left, true) => {
                             state.mouse_buttons.left_button = true;
                             scrying::MouseEventKind::LeftButtonDown
-                        }
+                        },
                         (MouseButton::Left, false) => {
                             state.mouse_buttons.left_button = false;
                             scrying::MouseEventKind::LeftButtonUp
-                        }
+                        },
                         (MouseButton::Right, true) => {
                             state.mouse_buttons.right_button = true;
                             scrying::MouseEventKind::RightButtonDown
-                        }
+                        },
                         (MouseButton::Right, false) => {
                             state.mouse_buttons.right_button = false;
                             scrying::MouseEventKind::RightButtonUp
-                        }
+                        },
                         (MouseButton::Middle, true) => {
                             state.mouse_buttons.middle_button = true;
                             scrying::MouseEventKind::MiddleButtonDown
-                        }
+                        },
                         (MouseButton::Middle, false) => {
                             state.mouse_buttons.middle_button = false;
                             scrying::MouseEventKind::MiddleButtonUp
-                        }
+                        },
                         _ => return,
                     };
                     if state.multi_pane.is_some() {
@@ -402,7 +434,7 @@ impl ApplicationHandler for App {
                         forward_mouse_to_composition(state, kind, 0);
                     }
                 }
-            }
+            },
             #[cfg(target_os = "windows")]
             WindowEvent::MouseWheel { delta, .. } => {
                 use winit::event::MouseScrollDelta;
@@ -415,14 +447,14 @@ impl ApplicationHandler for App {
                             } else {
                                 (scrying::MouseEventKind::HorizontalWheel, (x * 120.0) as i32)
                             }
-                        }
+                        },
                         MouseScrollDelta::PixelDelta(p) => {
                             if p.y.abs() >= p.x.abs() {
                                 (scrying::MouseEventKind::Wheel, p.y as i32)
                             } else {
                                 (scrying::MouseEventKind::HorizontalWheel, p.x as i32)
                             }
-                        }
+                        },
                     };
                     if state.multi_pane.is_some() {
                         if let Some(cursor) = state.cursor {
@@ -441,7 +473,7 @@ impl ApplicationHandler for App {
                         forward_mouse_to_composition(state, kind, mouse_data);
                     }
                 }
-            }
+            },
             #[cfg(target_os = "windows")]
             WindowEvent::ModifiersChanged(modifiers) => {
                 if let Some(state) = self.state.as_mut() {
@@ -449,12 +481,12 @@ impl ApplicationHandler for App {
                     state.modifiers.control = mods.control_key();
                     state.modifiers.shift = mods.shift_key();
                 }
-            }
-            _ => {}
+            },
+            _ => {},
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         #[cfg(target_os = "windows")]
         if self.pending_keyboard_test {
             if let (Some(state), Some(ready_at)) = (self.state.as_mut(), self.keyboard_ready_at) {
@@ -466,7 +498,7 @@ impl ApplicationHandler for App {
                         Err(error) => {
                             eprintln!("demo-win: keyboard smoke failed: {error}");
                             std::process::exit(1);
-                        }
+                        },
                     }
                 }
             }
@@ -474,6 +506,60 @@ impl ApplicationHandler for App {
 
         if let Some(state) = &self.state {
             state.window.request_redraw();
+        }
+        #[cfg(target_os = "windows")]
+        self.advance_stress_gate(event_loop);
+    }
+}
+
+impl App {
+    #[cfg(target_os = "windows")]
+    fn advance_stress_gate(&mut self, event_loop: &ActiveEventLoop) {
+        let frames = self
+            .state
+            .as_ref()
+            .and_then(|state| state.renderer.as_ref())
+            .map_or(0, WebViewRenderer::frames_acquired_total);
+        let messages = self.state.as_ref().map_or(0, |state| state.stress_messages);
+        if self.stress_started_at.is_none() && frames > 0 {
+            let now = std::time::Instant::now();
+            self.stress_started_at = Some(now);
+            self.stress_last_heartbeat = Some(now);
+            self.stress_last_frames = frames;
+            self.stress_last_messages = messages;
+        }
+        let Some(started_at) = self.stress_started_at else {
+            return;
+        };
+        let elapsed = started_at.elapsed();
+        if self
+            .stress_last_heartbeat
+            .is_none_or(|last| last.elapsed() >= std::time::Duration::from_secs(5))
+        {
+            if frames <= self.stress_last_frames || messages <= self.stress_last_messages {
+                self.stress_failures = self.stress_failures.saturating_add(1);
+            }
+            println!("SCRY_STRESS frames={frames}");
+            self.stress_last_frames = frames;
+            self.stress_last_messages = messages;
+            self.stress_last_heartbeat = Some(std::time::Instant::now());
+        }
+        if elapsed >= std::time::Duration::from_secs(600) {
+            if frames > 0 && messages > 0 && self.stress_failures == 0 {
+                println!(
+                    "SCRY_STRESS_DONE frames={frames} elapsed_ms={}",
+                    elapsed.as_millis()
+                );
+                event_loop.exit();
+            } else {
+                eprintln!(
+                    "SCRY_STRESS FAIL elapsed_s={} frames={} failures={}",
+                    elapsed.as_secs(),
+                    frames,
+                    self.stress_failures
+                );
+                std::process::exit(1);
+            }
         }
     }
 }
@@ -585,7 +671,7 @@ impl AppState {
                 None => {
                     drop(instance);
                     None
-                }
+                },
             }
         };
 
@@ -601,6 +687,8 @@ impl AppState {
             text_input_active: false,
             text_input_state: None,
             last_cursor_shape: None,
+            #[cfg(target_os = "windows")]
+            stress_messages: 0,
             #[cfg(target_os = "windows")]
             multi_pane,
         })
@@ -637,14 +725,14 @@ fn forward_ime_to_composition(
     match ime {
         Ime::Enabled => {
             println!("[ime] enabled");
-        }
+        },
         Ime::Disabled => {
             println!("[ime] disabled — clearing composition");
             renderer
                 .captured
                 .producer
                 .set_ime_composition("", 0, 0, 0, 0)?;
-        }
+        },
         Ime::Preedit(text, cursor_range) => {
             if text.is_empty() {
                 println!("[ime] preedit cleared");
@@ -667,7 +755,7 @@ fn forward_ime_to_composition(
                     0,
                 )?;
             }
-        }
+        },
         Ime::Commit(text) => {
             if text.is_empty() {
                 println!("[ime] commit (empty) — ignored");
@@ -675,7 +763,7 @@ fn forward_ime_to_composition(
                 println!("[ime] commit {text:?}");
                 renderer.captured.producer.insert_text(&text)?;
             }
-        }
+        },
     }
     Ok(())
 }

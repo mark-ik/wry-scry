@@ -43,6 +43,7 @@ $coreModes = @(
     "--multi-view-test",
     "--keyboard-test",
     "--cdp-input-test",
+    "--touch-test",
     "--accelerator-test",
     "--ime-bridge-test"
 )
@@ -55,7 +56,7 @@ $modes = switch ($Suite) {
 
 if (-not $SkipBuild) {
     Write-Host "==> building demo-win"
-    & cargo build --locked -p demo-win
+    & cargo build -p demo-win
     if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE
     }

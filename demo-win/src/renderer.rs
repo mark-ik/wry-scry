@@ -63,6 +63,7 @@ pub(crate) struct WebViewRenderer {
     frames_imported: u64,
     frames_polled: u64,
     frames_acquired: u64,
+    frames_acquired_total: u64,
     frames_resource_swapped: u64,
     consecutive_empty_polls: u32,
     capture_restarts: u64,
@@ -239,6 +240,7 @@ impl WebViewRenderer {
             frames_imported: 1,
             frames_polled: 0,
             frames_acquired: 0,
+            frames_acquired_total: 0,
             frames_resource_swapped: 0,
             consecutive_empty_polls: 0,
             capture_restarts: 0,
@@ -267,14 +269,15 @@ impl WebViewRenderer {
                 }
                 self.maybe_log_metrics();
                 return Ok(false);
-            }
+            },
             Err(error) => {
                 eprintln!("demo-win: try_acquire_frame failed: {error}");
                 return Ok(false);
-            }
+            },
         };
 
         self.frames_acquired = self.frames_acquired.saturating_add(1);
+        self.frames_acquired_total = self.frames_acquired_total.saturating_add(1);
         self.consecutive_empty_polls = 0;
 
         if new_frame.resource_is_new {
@@ -324,6 +327,10 @@ impl WebViewRenderer {
         self.frames_acquired = 0;
         self.frames_resource_swapped = 0;
         self.last_metric_log = std::time::Instant::now();
+    }
+
+    pub(crate) fn frames_acquired_total(&self) -> u64 {
+        self.frames_acquired_total
     }
 
     pub(crate) fn resize(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {
@@ -389,7 +396,7 @@ impl WebViewRenderer {
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface.configure(&self.device, &self.surface_config);
                 return Ok(());
-            }
+            },
             wgpu::CurrentSurfaceTexture::Timeout
             | wgpu::CurrentSurfaceTexture::Occluded
             | wgpu::CurrentSurfaceTexture::Validation => return Ok(()),

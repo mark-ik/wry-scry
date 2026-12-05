@@ -164,7 +164,7 @@ pub(crate) fn validate_platform_basic_auth(
     }
     producer.clear_auth_handler()?;
     match server.join() {
-        Ok(Ok(())) => {}
+        Ok(Ok(())) => {},
         Ok(Err(error)) => return Err(format!("auth-test server failed: {error}").into()),
         Err(_) => return Err("auth-test server thread panicked".into()),
     }
@@ -368,7 +368,7 @@ fn wait_for_download_finished(
                     ..
                 } => {
                     started = Some((id, destination_path));
-                }
+                },
                 NavigationEvent::DownloadFinished {
                     id,
                     destination_path,
@@ -380,10 +380,10 @@ fn wait_for_download_finished(
                         );
                     }
                     return Ok(destination_path);
-                }
+                },
                 NavigationEvent::DownloadCancelled { id, .. } => {
                     return Err(format!("download-test: download {id:?} was cancelled").into());
-                }
+                },
                 other => last_event = format!("{other:?}"),
             }
         }

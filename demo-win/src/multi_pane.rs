@@ -188,7 +188,7 @@ impl MultiPaneSession {
                             "[pane {}] [nav] completed (success={success}) -> {url}",
                             pane.index
                         );
-                    }
+                    },
                     scrying::NavigationEvent::TextInputFocused { state } => {
                         println!(
                             "[pane {}] [text-input] focused {} type={} purpose={:?}",
@@ -197,11 +197,11 @@ impl MultiPaneSession {
                             state.input_type,
                             state.purpose()
                         );
-                    }
+                    },
                     scrying::NavigationEvent::TextInputBlurred => {
                         println!("[pane {}] [text-input] blurred", pane.index);
-                    }
-                    _ => {}
+                    },
+                    _ => {},
                 }
             }
         }

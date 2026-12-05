@@ -604,6 +604,10 @@ struct Cli {
     /// pre-grant via tccutil. Run manually: `cargo run -p
     /// demo-mac -- --capture-test`.
     capture_test: bool,
+    /// Run an animated ScreenCaptureKit frame/resource soak for 600 s.
+    /// This runs visibly inside the stable hardware-demo bundle and requires
+    /// Screen Recording permission.
+    stress_test: bool,
     /// Opt into fixture JavaScript activity probes; observations can change
     /// scheduling and are not a substitute for the ordinary capture gate.
     capture_activity: bool,
@@ -681,6 +685,12 @@ impl Cli {
                     cli.capture = true;
                     cli.visible = true;
                 }
+                "--stress-test" => {
+                    cli.stress_test = true;
+                    cli.capture_test = true;
+                    cli.capture = true;
+                    cli.visible = true;
+                }
                 "--visible" => cli.visible = true,
                 _ => eprintln!("demo-mac: unknown arg: {arg}"),
             }
@@ -700,6 +710,7 @@ struct AppState {
     render: Option<WgpuRender>,
     capture_kickoff_at: Option<Duration>,
     capture_started: bool,
+    stress_messages: u64,
     /// If `Some`, indices into the resize cycle ((width, height),
     /// elapsed-time-trigger). Step 0 fires at first trigger, etc.
     resize_test_steps: Option<Vec<(u32, u32, Duration)>>,
@@ -873,6 +884,12 @@ struct CaptureTestState {
     next_activity_report_at: Duration,
     /// Final pass/fail accumulator.
     failures: Vec<String>,
+    stress_test: bool,
+    stress_started_at: Option<Instant>,
+    stress_last_heartbeat_at: Option<Instant>,
+    stress_last_frames: usize,
+    stress_last_messages: u64,
+    stress_failures: u64,
 }
 
 #[derive(Default)]
@@ -1116,7 +1133,12 @@ impl ApplicationHandler for App {
             return;
         }
         match AppState::new(event_loop, self.cli) {
-            Ok(state) => self.state = Some(state),
+            Ok(state) => {
+                if self.cli.stress_test {
+                    println!("SCRY_STRESS_PID={}", std::process::id());
+                }
+                self.state = Some(state);
+            }
             Err(error) => {
                 eprintln!("demo-mac: initialization failed: {error}");
                 event_loop.exit();
@@ -1653,6 +1675,9 @@ fn drain_events(state: &mut AppState) {
         }
     }
     while let Some(message) = state.producer.poll_web_message() {
+        if message.starts_with("capture-activity:{\"kind\":\"timer\"") {
+            state.stress_messages = state.stress_messages.saturating_add(1);
+        }
         println!("demo-mac: js->host: {message}");
         if let Some(test) = state.browser_test.as_mut()
             && let Some(page) = message.strip_prefix("loaded:")
@@ -3065,6 +3090,13 @@ fn advance_capture_test(state: &mut AppState, event_loop: &ActiveEventLoop) {
             // (~16ms). Stay in this state and wait for next tick.
         }
         Err(error) => {
+            if state
+                .capture_test
+                .as_ref()
+                .is_some_and(|test| test.stress_test)
+            {
+                eprintln!("SCRY_STRESS_FAIL frames=0 elapsed_ms=0 reason={error}");
+            }
             if let Some(test) = state.capture_test.as_mut() {
                 test.failures
                     .push(format!("try_acquire_frame error: {error}"));
@@ -3072,6 +3104,60 @@ fn advance_capture_test(state: &mut AppState, event_loop: &ActiveEventLoop) {
             finalize_capture_test(state, event_loop);
             return;
         }
+    }
+
+    if state
+        .capture_test
+        .as_ref()
+        .is_some_and(|test| test.stress_test)
+    {
+        let now = Instant::now();
+        let messages = state.stress_messages;
+        let Some(test) = state.capture_test.as_mut() else {
+            return;
+        };
+        if test.stress_started_at.is_none() && !test.frame_dims.is_empty() {
+            test.stress_started_at = Some(now);
+            test.stress_last_heartbeat_at = Some(now);
+            test.stress_last_frames = test.frame_dims.len();
+            test.stress_last_messages = messages;
+        }
+        let Some(started_at) = test.stress_started_at else {
+            return;
+        };
+        let elapsed = started_at.elapsed();
+        if test
+            .stress_last_heartbeat_at
+            .is_none_or(|last| last.elapsed() >= Duration::from_secs(5))
+        {
+            if test.frame_dims.len() <= test.stress_last_frames
+                || messages <= test.stress_last_messages
+            {
+                test.stress_failures = test.stress_failures.saturating_add(1);
+            }
+            println!("SCRY_STRESS frames={}", test.frame_dims.len());
+            test.stress_last_frames = test.frame_dims.len();
+            test.stress_last_messages = messages;
+            test.stress_last_heartbeat_at = Some(now);
+        }
+        if elapsed >= Duration::from_secs(600) {
+            if test.frame_dims.len() > 0 && messages > 0 && test.stress_failures == 0 {
+                println!(
+                    "SCRY_STRESS_DONE frames={} elapsed_ms={}",
+                    test.frame_dims.len(),
+                    elapsed.as_millis()
+                );
+                event_loop.exit();
+            } else {
+                eprintln!(
+                    "SCRY_STRESS_FAIL frames={} messages={messages} failures={}",
+                    test.frame_dims.len(),
+                    test.stress_failures
+                );
+                std::process::exit(1);
+            }
+        }
+        return;
     }
 
     let saw_enough = state
@@ -3912,7 +3998,9 @@ impl AppState {
             && !cli.incognito_test
             && !cli.download_test
         {
-            let initial_url = if cli.capture_test {
+            let initial_url = if cli.stress_test {
+                "scrying-test://capture?activity=1"
+            } else if cli.capture_test {
                 if cli.capture_activity {
                     "scrying-test://capture?activity=1"
                 } else {
@@ -4024,7 +4112,7 @@ impl AppState {
             None
         };
 
-        let capture_test = cli.capture_test.then(|| {
+        let capture_test = (cli.capture_test || cli.stress_test).then(|| {
             let mut expected_dims = vec![(webview_size.width, webview_size.height)];
             if let Some(steps) = resize_test_steps.as_ref() {
                 let scale_factor = window.scale_factor();
@@ -4042,6 +4130,12 @@ impl AppState {
                 live_started_at: None,
                 next_activity_report_at: Duration::ZERO,
                 failures: Vec::new(),
+                stress_test: cli.stress_test,
+                stress_started_at: None,
+                stress_last_heartbeat_at: None,
+                stress_last_frames: 0,
+                stress_last_messages: 0,
+                stress_failures: 0,
             }
         });
 
@@ -4093,6 +4187,7 @@ impl AppState {
             render,
             capture_kickoff_at: cli.capture.then_some(Duration::from_secs(3)),
             capture_started: false,
+            stress_messages: 0,
             resize_test_steps,
             resize_test_idx: 0,
             cursor: None,

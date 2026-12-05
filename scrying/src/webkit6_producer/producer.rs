@@ -97,6 +97,14 @@ impl WebKit6Producer {
         // both and wire them to the view via `WebViewBuilder`.
         let data_dir_str = config.data_dir.to_string_lossy().to_string();
         let network_session = NetworkSession::new(Some(&data_dir_str), Some(&data_dir_str));
+        let cookie_manager = network_session.cookie_manager().ok_or_else(|| {
+            WebSurfaceError::Platform("WebKitNetworkSession has no cookie manager".into())
+        })?;
+        let cookie_path = config.data_dir.join("cookies.sqlite");
+        cookie_manager.set_persistent_storage(
+            &cookie_path.to_string_lossy(),
+            webkit6::CookiePersistentStorage::Sqlite,
+        );
         let context = WebContext::new();
         // Custom URL scheme handlers must be registered on the
         // WebContext BEFORE the WebView is built, so the very first
@@ -143,8 +151,7 @@ impl WebKit6Producer {
         let nav_state = Rc::new(RefCell::new(NavState::default()));
         install_load_signals(&webview, &nav_state);
 
-        let web_messages: Rc<RefCell<VecDeque<String>>> =
-            Rc::new(RefCell::new(VecDeque::new()));
+        let web_messages: Rc<RefCell<VecDeque<String>>> = Rc::new(RefCell::new(VecDeque::new()));
         script_message::install(&ucm, &web_messages);
         ime::install(&ucm, &nav_state);
 
@@ -195,12 +202,7 @@ impl WebKit6Producer {
     /// input is one-way; the JS errors out silently if the page
     /// doesn't have a sensible target element.
     pub(crate) fn run_input_js(&self, js: &str) {
-        self.webview.evaluate_javascript(
-            js,
-            None,
-            None,
-            webkit6::gio::Cancellable::NONE,
-            |_| {},
-        );
+        self.webview
+            .evaluate_javascript(js, None, None, webkit6::gio::Cancellable::NONE, |_| {});
     }
 }

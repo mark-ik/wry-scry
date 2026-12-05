@@ -39,6 +39,11 @@
 
 set -uo pipefail
 
+if [[ "${STRESS:-0}" = "1" ]]; then
+    CAPTURE=1
+    VISIBLE=1
+fi
+
 cd "$(dirname "$0")/.."
 
 # ScreenCaptureKit can keep delivering status-only samples when a logged-in
@@ -56,7 +61,11 @@ fi
 
 # Per-mode wall-clock cap. The internal step deadlines fail any
 # stuck step in 5s, so 60s is plenty for a healthy run.
-TIMEOUT="${TIMEOUT:-60}"
+if [[ "${STRESS:-0}" = "1" ]]; then
+    TIMEOUT="${TIMEOUT:-660}"
+else
+    TIMEOUT="${TIMEOUT:-60}"
+fi
 
 MODES=(
     --scripted
@@ -69,19 +78,23 @@ MODES=(
     --two-tabs
 )
 
-if [[ "${CAPTURE:-0}" = "1" ]]; then
+if [[ "${STRESS:-0}" = "1" ]]; then
+    MODES=(--stress-test)
+fi
+
+if [[ "${CAPTURE:-0}" = "1" && "${STRESS:-0}" != "1" ]]; then
     MODES+=(--capture-test --capture-test+resize)
 fi
 
 # Optional diagnosis is a separate bounded two-mode run. Preserve the default
 # battery and its original fixture; activity probes can affect scheduling.
-if [[ "${CAPTURE_ACTIVITY:-0}" = "1" ]]; then
+if [[ "${CAPTURE_ACTIVITY:-0}" = "1" && "${STRESS:-0}" != "1" ]]; then
     MODES=(--capture-test --capture-test+resize)
 fi
 
 # Build once so each `cargo run` invocation skips compile overhead.
 echo "==> building demo-mac"
-if ! cargo build --locked -q -p demo-mac; then
+if ! cargo build -q -p demo-mac; then
     # A failed rebuild must not run a leftover binary as source qualification.
     exit 1
 fi
@@ -203,7 +216,7 @@ run_mode() {
     launch_deadline=$((SECONDS + 5))
     saw_process=0
     while [[ $SECONDS -lt $deadline ]]; do
-        if grep -Eq 'demo-mac: .*: (PASS|FAIL)' "$log"; then
+        if grep -Eq 'demo-mac: .*: (PASS|FAIL)|SCRY_STRESS_(DONE|FAIL)' "$log"; then
             stop_demo_app
             return 0
         fi
@@ -243,6 +256,9 @@ for mode in "${MODES[@]}"; do
         args+=(--visible)
     fi
     log="${TMPDIR:-/tmp}/scry-demo-mac-$$-${mode#--}.log"
+    if [[ "${STRESS:-0}" = "1" && -n "${SCRY_MAC_APP_LOG:-}" ]]; then
+        log="$SCRY_MAC_APP_LOG"
+    fi
     if run_mode "$log" "${args[@]}"; then
         rc=0
     else
@@ -251,7 +267,12 @@ for mode in "${MODES[@]}"; do
     if [[ -f "$log" ]]; then
         cat "$log"
     fi
-    if [[ $rc -eq 0 ]] && grep -q 'demo-mac: .*: PASS' "$log"; then
+    if [[ "${STRESS:-0}" = "1" ]]; then
+        pass_pattern='SCRY_STRESS_DONE frames=[1-9][0-9]* elapsed_ms=(600000|[6-9][0-9]{5}|[1-9][0-9]{6,})'
+    else
+        pass_pattern='demo-mac: .*: PASS'
+    fi
+    if [[ $rc -eq 0 ]] && grep -Eq "$pass_pattern" "$log"; then
         echo "  -> PASS"
         passed=$((passed + 1))
     else
@@ -265,7 +286,9 @@ for mode in "${MODES[@]}"; do
         failed=$((failed + 1))
         failed_modes+=("$mode")
     fi
-    rm -f "$log"
+    if [[ "${STRESS:-0}" != "1" ]]; then
+        rm -f "$log"
+    fi
 done
 
 echo

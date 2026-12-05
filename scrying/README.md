@@ -2,6 +2,20 @@
 
 Capability-driven system-webview adapter — scry into WebView2/WKWebView/WPE/WebKitGTK and surface frames the host renderer can consume.
 
+**macOS:** `WkWebViewProducer` starts in a native child overlay. It is visible
+and interactive without capture setup. Live ScreenCaptureKit frames require
+the app's macOS **Screen Recording** permission and an explicit successful
+`start_capture` call. One-shot CPU snapshots do not require that permission.
+
+**Linux WPE:** the producer is headless and requires WPEWebKit development
+libraries plus a Vulkan-capable GPU bootstrap in a Wayland session. Choose the
+final size at construction because headless resize is a no-op. Touch dispatch
+can block, persistent browser profiles are unavailable, only one WPE producer
+is supported per process, and WPE has no native child-overlay or web-process
+recovery path. See the [WPE deployment
+constraints](../docs/wpe-deployment.md#constraints-before-installing) before
+setup.
+
 The name comes from *scrying* — gazing into a reflective surface for visions. The webview is the surface; the captured frame is the vision; this crate is the lens.
 
 This crate is the home for system-webview-backed frame production. It is deliberately separate from [`grafting`](https://github.com/merely-made/wgpu-graft) (sibling repo): Graft imports native GPU resources, while this adapter owns system-webview probing, fallback selection, synchronization policy, and platform-specific frame-source integration.
@@ -13,14 +27,33 @@ texture types cannot silently come from a different major.
 
 ## Rust support and CI
 
-The published library supports Rust 1.92 and has an exact 1.92.0 compile gate
-on Windows, macOS, and Linux for each wgpu 28/29/30 public API row. Linux's
-native-engine families are checked independently: WebKitGTK 4.1 fallback,
-WPE, and WebKitGTK 6.0 each build in their own system-library environment.
-They are deliberately not combined through `--all-features`, since WebKitGTK
-6.0 selects an incompatible GTK/glib dependency family. This is a
-library-only compatibility promise; the headed hardware workflows remain on
-their Rust 1.97.1 lane.
+The crate's MSRV is Rust 1.97.1. The private Windows/macOS/Linux fleet runs
+`python3 scripts/ci.py` on trusted `main`; GitHub Actions are not used for this
+repository. CI build/test results are separate from headed hardware
+qualification, including ScreenCaptureKit permission and WPE/Vulkan pixel
+gates. Linux engine families run independently because GTK 3/GLib 0.18 and
+GTK 4/GLib 0.22 cannot be combined through `--all-features`.
+
+## See a page
+
+From the repository root, use the host for your platform:
+
+```sh
+cargo run -p demo-win      # Windows: visible WebView2 page in a wgpu window
+cargo run -p demo-mac      # macOS 14+: visible WKWebView overlay
+cargo run -p demo-linux   # Debian/Ubuntu: writes scrying-linux-snapshot.png
+```
+
+Linux WebKitGTK 4.1 build prerequisites on Debian/Ubuntu:
+
+```sh
+sudo apt install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+```
+
+For wgpu 30 hosts, the registry dependency is `scrying = "0.7"`. The
+workspace demos share wgpu 30. The crate retains explicit `wgpu-28` and
+`wgpu-29` compatibility features for existing consumers; select those with
+default features disabled. `scrying::wgpu` re-exports the selected types.
 
 ## Current slice
 

@@ -13,9 +13,15 @@ pub extern crate wgpu_30 as wgpu;
 #[cfg(feature = "wgpu-30")]
 pub extern crate wgpu_hal_30 as wgpu_hal;
 
-#[cfg(all(feature = "wgpu-29", not(feature = "wgpu-30")))]
+#[cfg(all(
+    feature = "wgpu-29",
+    not(feature = "wgpu-30")
+))]
 pub extern crate wgpu_29 as wgpu;
-#[cfg(all(feature = "wgpu-29", not(feature = "wgpu-30")))]
+#[cfg(all(
+    feature = "wgpu-29",
+    not(feature = "wgpu-30")
+))]
 pub extern crate wgpu_hal_29 as wgpu_hal;
 
 #[cfg(all(
@@ -31,7 +37,11 @@ pub extern crate wgpu_28 as wgpu;
 ))]
 pub extern crate wgpu_hal_28 as wgpu_hal;
 
-#[cfg(not(any(feature = "wgpu-28", feature = "wgpu-29", feature = "wgpu-30")))]
+#[cfg(not(any(
+    feature = "wgpu-28",
+    feature = "wgpu-29",
+    feature = "wgpu-30"
+)))]
 compile_error!(
     "scrying needs one wgpu version feature: enable `wgpu-30` (default), `wgpu-29`, or `wgpu-28`"
 );
@@ -254,7 +264,13 @@ pub struct WebSurfaceFeatureCapabilities {
     pub popups: CapabilityStatus,
     pub drag_drop: CapabilityStatus,
     pub pointer_input: CapabilityStatus,
+    /// Touch-specific input, distinct from mouse and pen pointer input.
+    pub touch_input: CapabilityStatus,
     pub ime: CapabilityStatus,
+    pub find_in_page: CapabilityStatus,
+    pub pdf_rendering: CapabilityStatus,
+    pub profile_isolation: CapabilityStatus,
+    pub process_recovery: CapabilityStatus,
     pub accessibility: CapabilityStatus,
     /// Stable, host-actionable explanations for degraded or unavailable
     /// paths that do not fit in an individual status field.
@@ -288,7 +304,12 @@ impl WebSurfaceFeatureCapabilities {
             popups: status(),
             drag_drop: status(),
             pointer_input: status(),
+            touch_input: status(),
             ime: status(),
+            find_in_page: status(),
+            pdf_rendering: status(),
+            profile_isolation: status(),
+            process_recovery: status(),
             accessibility: status(),
             degradation_reasons: vec![explanation],
         }
@@ -512,9 +533,16 @@ fn webview2_features(imported_texture: &CapabilityStatus) -> WebSurfaceFeatureCa
             "Use WebView2CompositionProducer::drag_enter/drag_over/drag_leave/drop_data with an IDataObject.",
         ),
         pointer_input: CapabilityStatus::Supported,
+        touch_input: CapabilityStatus::Partial(
+            "SendPointerInput accepts native touch events, but the headed runtime probe observed no DOM pointerdown; pointerup arrived with a different pointer id.",
+        ),
         ime: CapabilityStatus::Partial(
             "WebView2 forwards keyboard and IME messages, but native OS IME ownership remains with the host.",
         ),
+        find_in_page: CapabilityStatus::Supported,
+        pdf_rendering: CapabilityStatus::Supported,
+        profile_isolation: CapabilityStatus::Supported,
+        process_recovery: CapabilityStatus::Supported,
         accessibility: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
         degradation_reasons,
     }
@@ -565,7 +593,14 @@ fn wkwebview_features() -> WebSurfaceFeatureCapabilities {
         pointer_input: CapabilityStatus::Partial(
             "Touch and pen metadata are reduced to mouse events.",
         ),
+        touch_input: CapabilityStatus::Partial(
+            "WKWebView touch pointer input is synthesized as mouse input; pointer identity and touch-specific DOM behavior are not preserved.",
+        ),
         ime: CapabilityStatus::Supported,
+        find_in_page: CapabilityStatus::Supported,
+        pdf_rendering: CapabilityStatus::Supported,
+        profile_isolation: CapabilityStatus::Supported,
+        process_recovery: CapabilityStatus::Supported,
         accessibility: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
         degradation_reasons,
     }
@@ -1967,6 +2002,11 @@ mod tests {
             CapabilityStatus::Partial(_)
         ));
         assert_eq!(caps.features.pointer_input, CapabilityStatus::Supported);
+        assert!(matches!(caps.features.touch_input, CapabilityStatus::Partial(_)));
+        assert_eq!(caps.features.find_in_page, CapabilityStatus::Supported);
+        assert_eq!(caps.features.pdf_rendering, CapabilityStatus::Supported);
+        assert_eq!(caps.features.profile_isolation, CapabilityStatus::Supported);
+        assert_eq!(caps.features.process_recovery, CapabilityStatus::Supported);
         assert!(matches!(
             caps.features.drag_drop,
             CapabilityStatus::Partial(_)
@@ -1999,6 +2039,11 @@ mod tests {
         ));
         assert!(matches!(features.devtools, CapabilityStatus::Partial(_)));
         assert_eq!(features.downloads, CapabilityStatus::Supported);
+        assert!(matches!(features.touch_input, CapabilityStatus::Partial(_)));
+        assert_eq!(features.find_in_page, CapabilityStatus::Supported);
+        assert_eq!(features.pdf_rendering, CapabilityStatus::Supported);
+        assert_eq!(features.profile_isolation, CapabilityStatus::Supported);
+        assert_eq!(features.process_recovery, CapabilityStatus::Supported);
         assert!(matches!(
             features.page_capture,
             CapabilityStatus::Unsupported(_)

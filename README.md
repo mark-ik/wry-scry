@@ -6,6 +6,18 @@ produces frames the host renderer can consume as GPU textures or CPU
 snapshots, and forwards navigation, input, and browser-surface APIs back to
 the page.
 
+**macOS:** WKWebView is a native child overlay by default, so it is visible and
+interactive without starting a capture pipeline. Live ScreenCaptureKit frames
+are opt-in and require the app to have the macOS **Screen Recording** privacy
+permission. A one-shot CPU snapshot does not require that permission.
+
+**WPE:** the Linux WPE producer is headless and requires WPEWebKit development
+libraries plus a working GPU/Wayland bootstrap session. Its headless resize is
+a no-op (choose dimensions at construction), touch dispatch blocks, persistent
+browser profiles are unavailable (its NetworkSession is ephemeral), and one
+producer per process is the safe lifetime boundary. Read the [WPE deployment
+limits](docs/wpe-deployment.md#constraints-before-installing) before setup.
+
 Extracted from
 [`wgpu-graft`](https://github.com/merely-made/wgpu-graft) on 2026-05-05.
 
@@ -38,8 +50,9 @@ wgpu 30, and requires at least wgpu 30.0.1 on that row.
   [`docs/parity-matrix.md`](docs/parity-matrix.md).
 - DX12, Metal, and Vulkan/DMABUF imports delegate to published `grafting`
   0.6.0; Scry keeps webview and sync policy.
-- CI runs the macOS suite, the WebKitGTK 4.1 Linux suite, and a required Fedora
-  44 WPE producer/demo build on every push.
+- Private Windows/macOS/Linux fleet CI runs `python3 scripts/ci.py` on trusted
+  `main`; it is separate from headed platform qualification and does not use
+  GitHub Actions.
 
 The macOS capture-status diagnostics (September 11) and the bounded WebView2
 capture-queue repair shipped in 0.7.2. The October 4 headed run on the
@@ -59,18 +72,53 @@ AMD Renoir/RADV; the headed hardware command and receipt are documented in
 
 ## Use
 
-For wgpu hosts that want a system webview rendered inside their own pipeline:
+### See a rendered page
+
+On Windows, install the WebView2 Runtime (included with current Windows 11),
+then run this from the repository root. It opens a native window with the
+WebView2 page rendered through wgpu:
+
+```sh
+cargo run -p demo-win
+```
+
+On macOS 14 or later, the same command opens a WKWebView child overlay. This
+default path is immediately visible and interactive and does not request
+Screen Recording permission:
+
+```sh
+cargo run -p demo-mac
+```
+
+Live GPU-imported WKWebView frames are a separate opt-in. To exercise that
+path, grant **Screen Recording** to the stable `org.merely.scry.hardware-demo`
+app identity first, then follow the capture gate in `scripts/test-mac.sh`.
+
+On Debian/Ubuntu, install GTK 3 and WebKitGTK 4.1 development libraries before
+building the Linux snapshot probe:
+
+```sh
+sudo apt install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+cargo run -p demo-linux
+```
+
+That probe writes `snapshot.png` in the current directory. Fedora 44 WPE
+requires a Wayland session and Vulkan-capable GPU bootstrap; its headless,
+single-producer lifetime and no-resize/no-touch limits are described above.
+
+### Embed in a wgpu host
+
+For hosts that want a system webview rendered inside their own pipeline:
 
 ```toml
 [dependencies]
 scrying = "0.7"
 
-# Hosts on an adjacent wgpu major select it explicitly.
-scrying = { version = "0.7", default-features = false, features = ["wgpu-29"] }
+# The supported host row is wgpu 30.
+scrying = { version = "0.7", default-features = false, features = ["wgpu-30"] }
 ```
 
-The default wgpu row is 30. `wgpu-28`, `wgpu-29`, and `wgpu-30` are carried;
-disable default features when selecting 28 or 29. On Linux, combine that row
+The wgpu 30 row is shared by all workspace members. On Linux, combine it
 with one of `webkitgtk-fallback`, `webkit6`, or `wpe`. Omitting all three keeps
 the WPE producer type available as a compile-only shell; `wpe` enables its
 WPEPlatform FFI and live DMABUF production.

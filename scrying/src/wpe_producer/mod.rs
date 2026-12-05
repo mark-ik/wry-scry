@@ -118,14 +118,24 @@ fn wpe_features() -> WebSurfaceFeatureCapabilities {
             pointer_input: CapabilityStatus::Partial(
                 "WPE does not emit Enter, Leave, or CaptureChanged pointer events through its native mapping.",
             ),
+            touch_input: CapabilityStatus::Unsupported(
+                UnsupportedReason::PlatformNotImplemented,
+            ),
             ime: CapabilityStatus::Partial(
                 "WPE exposes host keyboard/commit and caret observability, but does not forward native preedit text.",
             ),
+            find_in_page: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
+            pdf_rendering: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
+            profile_isolation: CapabilityStatus::Unsupported(
+                UnsupportedReason::PlatformNotImplemented,
+            ),
+            process_recovery: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
             accessibility: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
             degradation_reasons: vec![
                 "WPE has no portable PNG page-snapshot operation.",
                 "WPE has no producer-owned Web Inspector or popup routing API.",
                 "WPE host drag payload synthesis and cookie-change events are not implemented.",
+                "WPE uses an ephemeral NetworkSession; persistent profile storage and profile isolation are unavailable.",
             ],
         }
     }
@@ -161,6 +171,7 @@ mod tests {
             caps.features.pointer_input,
             CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented)
         ));
+        assert!(matches!(caps.features.touch_input, CapabilityStatus::Unsupported(_)));
     }
 
     #[cfg(feature = "wpe")]
@@ -174,6 +185,14 @@ mod tests {
             caps.features.pointer_input,
             CapabilityStatus::Partial(_)
         ));
+        assert!(matches!(caps.features.touch_input, CapabilityStatus::Unsupported(_)));
+        assert!(matches!(caps.features.find_in_page, CapabilityStatus::Unsupported(_)));
+        assert!(matches!(caps.features.pdf_rendering, CapabilityStatus::Unsupported(_)));
+        assert!(matches!(
+            caps.features.profile_isolation,
+            CapabilityStatus::Unsupported(_)
+        ));
+        assert!(matches!(caps.features.process_recovery, CapabilityStatus::Unsupported(_)));
         assert!(matches!(caps.features.ime, CapabilityStatus::Partial(_)));
         assert_eq!(caps.features.script.execute, CapabilityStatus::Supported);
         assert_eq!(caps.features.script.result, CapabilityStatus::Supported);

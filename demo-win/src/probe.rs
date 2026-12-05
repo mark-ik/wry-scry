@@ -64,6 +64,9 @@ pub(crate) fn drain_composition_events(state: &mut AppState) {
             events.push(event);
         }
         while let Some(message) = renderer.captured.producer.poll_web_message() {
+            if message.starts_with("stress:") {
+                state.stress_messages = state.stress_messages.saturating_add(1);
+            }
             println!("[web message] {message}");
         }
         while let Some(shape) = renderer.captured.producer.poll_cursor_shape() {
@@ -82,31 +85,31 @@ pub(crate) fn drain_composition_events(state: &mut AppState) {
             scrying::NavigationEvent::Starting { url } => {
                 cancel_text_input_state(state, "navigation starting");
                 println!("[nav] starting -> {url}");
-            }
+            },
             scrying::NavigationEvent::SourceChanged { url } => {
                 println!("[nav] source changed -> {url}");
-            }
+            },
             scrying::NavigationEvent::Completed { url, success } => {
                 println!("[nav] completed (success={success}) -> {url}");
-            }
+            },
             scrying::NavigationEvent::TitleChanged { title } => {
                 println!("[nav] title -> {title}");
-            }
+            },
             scrying::NavigationEvent::NewWindowRequested { url } => {
                 println!("[nav] new window requested -> {url}");
-            }
+            },
             scrying::NavigationEvent::ContentProcessTerminated => {
                 cancel_text_input_state(state, "content process terminated");
                 println!("[nav] content process terminated");
-            }
+            },
             scrying::NavigationEvent::TextInputFocused { state: input_state }
             | scrying::NavigationEvent::TextInputChanged { state: input_state } => {
                 apply_text_input_state(state, input_state);
-            }
+            },
             scrying::NavigationEvent::TextInputBlurred => {
                 cancel_text_input_state(state, "blurred");
-            }
-            _ => {}
+            },
+            _ => {},
         }
     }
 }
@@ -394,7 +397,9 @@ const COMPOSITION_WEBVIEW_SCRIPTED_HTML: &str = r#"<!doctype html>
         window.chrome.webview.addEventListener("message", event => {
             post("scripted:host-echo:" + event.data);
         });
-        window.addEventListener("wheel", () => post("scripted:wheel"));
+        window.addEventListener("mousemove", event => post(
+            `scripted:mousemove:${event.isTrusted}:${event.clientX}:${event.clientY}`));
+        window.addEventListener("wheel", event => post(`scripted:wheel:${event.isTrusted}`));
         input.addEventListener("input", () => post("scripted:input:" + input.value));
         post("scripted:ready");
     </script>
@@ -412,6 +417,18 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 </style></head>
 <body><div id="pixel-center"></div></body>
 </html>"#;
+
+const COMPOSITION_WEBVIEW_STRESS_HTML: &str = r#"<!doctype html>
+<html><head><meta charset="utf-8"><style>
+html, body { margin: 0; width: 100%; height: 100%; color: white;
+font: 24px system-ui, sans-serif; display: grid; place-items: center; }
+body { background: rgb(25, 70, 110); }
+</style></head><body><main>WebView2 capture stress <span id="tick">0</span></main>
+<script>let n=0; setInterval(() => {
+ n++; document.body.style.background = `hsl(${(n*37)%360} 65% 32%)`;
+ document.querySelector('#tick').textContent = n;
+}, 250); setInterval(() => window.chrome.webview.postMessage('stress:'+n), 1000);
+</script></body></html>"#;
 
 fn composition_probe_html(scripted: bool) -> &'static str {
     if scripted {
@@ -475,7 +492,7 @@ pub(crate) fn run_windows_shared_texture_probe(
                     )
                 },
             )?
-        }
+        },
     };
     let captured_dx12 = DxgiSharedHandleBridge.bridge_shared_handle(captured.shared_frame)?;
     let captured_surface_frame = captured_dx12.into_surface_frame();
@@ -629,7 +646,7 @@ pub(crate) fn run_platform_composition_visual_probe(
                 "CompositionController visual probe: dispatcher queue setup returned {error}; continuing"
             );
             None
-        }
+        },
     };
 
     // Keep the interactive demo's profile durable, but give every one-shot
@@ -676,6 +693,8 @@ pub(crate) fn run_platform_composition_visual_probe(
     producer.navigate_to_string(
         if cli.pixel_test {
             COMPOSITION_WEBVIEW_PIXEL_HTML
+        } else if cli.stress_test {
+            COMPOSITION_WEBVIEW_STRESS_HTML
         } else {
             composition_probe_html(cli.scripted)
         },
@@ -689,6 +708,9 @@ pub(crate) fn run_platform_composition_visual_probe(
     }
     if cli.cdp_input_test {
         validate_platform_cdp_input(&mut producer)?;
+    }
+    if cli.touch_test {
+        super::smokes::input::validate_platform_touch_input(&mut producer)?;
     }
     if cli.accelerator_test {
         validate_platform_accelerator_bridge(
@@ -753,12 +775,7 @@ pub(crate) fn run_platform_composition_visual_probe(
         return Ok(None);
     }
     if cli.profile_test {
-        validate_platform_profile_store(
-            producer,
-            parent_hwnd,
-            user_data_dir,
-            fence_synchronizer,
-        )?;
+        validate_platform_profile_store(producer, parent_hwnd, user_data_dir, fence_synchronizer)?;
         return Ok(None);
     }
     if cli.incognito_test {

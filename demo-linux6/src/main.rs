@@ -41,6 +41,8 @@
 
 #![cfg(target_os = "linux")]
 
+mod qualification;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -70,6 +72,15 @@ window.chrome.webview.addEventListener('message', function(e) {
 });
 // Tell the host we're loaded.
 window.chrome.webview.postMessage('hello from page');
+</script></body></html>"#;
+
+const STRESS_HTML: &str = r#"<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;width:100%;height:100%;display:grid;place-items:center;color:white;
+font:32px system-ui;background:hsl(200 65% 30%)}
+</style></head><body>WebKitGTK 6.0 stress <span id="tick">0</span><script>
+let n=0;setInterval(()=>{n++;document.body.style.background=`hsl(${n*31%360} 65% 30%)`;
+document.querySelector('#tick').textContent=n},250);
+setInterval(()=>window.chrome.webview.postMessage('stress:'+n),1000);
 </script></body></html>"#;
 
 const INPUT_HTML: &str = r#"<!doctype html>
@@ -106,7 +117,7 @@ fn main() -> ExitCode {
         Err(err) => {
             eprintln!("demo-linux6: {err}");
             ExitCode::FAILURE
-        }
+        },
     }
 }
 
@@ -118,8 +129,10 @@ struct Args {
     scripted: bool,
     input_test: bool,
     cookie_test: bool,
+    profile_test: bool,
     scheme_test: bool,
     download_test: bool,
+    stress_test: bool,
     width: u32,
     height: u32,
 }
@@ -135,8 +148,10 @@ impl Args {
             scripted: false,
             input_test: false,
             cookie_test: false,
+            profile_test: false,
             scheme_test: false,
             download_test: false,
+            stress_test: false,
             width: 800,
             height: 600,
         };
@@ -150,25 +165,27 @@ impl Args {
                         .ok_or("--width needs a value")?
                         .parse()
                         .map_err(|e| format!("invalid --width: {e}"))?;
-                }
+                },
                 "--height" => {
                     out.height = args
                         .next()
                         .ok_or("--height needs a value")?
                         .parse()
                         .map_err(|e| format!("invalid --height: {e}"))?;
-                }
+                },
                 "--snapshot-test" => out.snapshot_test = true,
                 "--probe-only" => out.probe_only = true,
                 "--scripted" => out.scripted = true,
                 "--input-test" => out.input_test = true,
                 "--cookie-test" => out.cookie_test = true,
+                "--profile-test" => out.profile_test = true,
                 "--scheme-test" => out.scheme_test = true,
                 "--download-test" => out.download_test = true,
+                "--stress-test" => out.stress_test = true,
                 "--help" | "-h" => {
                     print_help();
                     std::process::exit(0);
-                }
+                },
                 _ => return Err(format!("unknown arg: {arg}")),
             }
         }
@@ -181,7 +198,9 @@ fn print_help() {
     println!();
     println!("USAGE: demo-linux6 [--url URL] [--out PATH] [--width N] [--height N]");
     println!("                   [--snapshot-test] [--scripted] [--input-test] [--cookie-test]");
-    println!("                   [--scheme-test] [--download-test] [--probe-only]");
+    println!(
+        "                   [--scheme-test] [--download-test] [--profile-test] [--probe-only] [--stress-test]"
+    );
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -191,6 +210,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     println!("backend: {:?}", caps.backend);
     println!("preferred mode: {:?}", caps.preferred_mode);
     println!("CPU snapshot: {:?}", caps.cpu_snapshot);
+    println!("features: {:#?}", caps.features);
     println!("reason: {}", caps.reason);
     if args.probe_only {
         return Ok(());
@@ -234,22 +254,29 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args.cookie_test {
         return run_cookie_test(&producer);
     }
+    if args.profile_test {
+        return qualification::run_profile_test(PhysicalSize::new(args.width, args.height));
+    }
     if args.scheme_test {
         return run_scheme_test(&mut producer, nav_timeout);
     }
     if args.download_test {
         return run_download_test(&producer);
     }
+    if args.stress_test {
+        producer.navigate_to_string(STRESS_HTML, nav_timeout)?;
+        return qualification::run_stress_test(&mut producer);
+    }
 
     match &args.url {
         Some(url) => {
             println!("navigating to {url}");
             producer.navigate_to_url(url, nav_timeout)?;
-        }
+        },
         None => {
             println!("navigating to inline HTML");
             producer.navigate_to_string(DEFAULT_HTML, nav_timeout)?;
-        }
+        },
     }
     println!("committed: {:?}", producer.committed_uri());
 
@@ -276,12 +303,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             pixels.save(&args.output_path)?;
             println!("wrote {}", args.output_path.display());
-        }
+        },
         other => {
             return Err(
                 format!("FAIL: expected CpuRgba frame, got mode {:?}", other.mode()).into(),
             );
-        }
+        },
     }
     Ok(())
 }
@@ -303,7 +330,7 @@ fn run_scripted(
         Some("hello from page") => println!("PASS: page → host initial message arrived"),
         Some(other) => {
             return Err(format!("FAIL: expected 'hello from page', got {other:?}").into());
-        }
+        },
         None => return Err("FAIL: page → host initial message timed out".into()),
     }
 
@@ -315,7 +342,7 @@ fn run_scripted(
         Some("echo:ping") => println!("PASS: host → page round-trip arrived"),
         Some(other) => {
             return Err(format!("FAIL: expected 'echo:ping', got {other:?}").into());
-        }
+        },
         None => return Err("FAIL: host → page round-trip timed out".into()),
     }
     Ok(())
@@ -348,10 +375,10 @@ fn run_cookie_test(producer: &WebKit6Producer) -> Result<(), Box<dyn std::error:
     match cookies.iter().find(|c| c.name == "scrying_test") {
         Some(c) if c.value == "phaseA" => {
             println!("PASS: cookie round-tripped (name=scrying_test value=phaseA)")
-        }
+        },
         Some(c) => {
             return Err(format!("FAIL: cookie value differs — got {:?}", c.value).into());
-        }
+        },
         None => return Err("FAIL: cookie not present after set_cookie".into()),
     }
 
@@ -386,7 +413,7 @@ fn run_scheme_test(
         Some("scheme served: myscheme://test") => {
             println!("PASS: myscheme:// handler served the page");
             Ok(())
-        }
+        },
         Some(other) => Err(format!("FAIL: unexpected scheme message {other:?}").into()),
         None => Err("FAIL: scheme handler never delivered a page-side message".into()),
     }
@@ -427,8 +454,10 @@ fn run_input_test(
         .as_deref()
     {
         Some("mousedown@200,130 trusted=false") => {
-            println!("PASS: mousedown — isTrusted=false (JS-synthesis path; webkit6 has no native fallback)")
-        }
+            println!(
+                "PASS: mousedown — isTrusted=false (JS-synthesis path; webkit6 has no native fallback)"
+            )
+        },
         other => return Err(format!("FAIL: mousedown — got {other:?}").into()),
     }
 
@@ -445,7 +474,7 @@ fn run_input_test(
     {
         Some("mouseup@200,130 trusted=false") => {
             println!("PASS: mouseup — isTrusted=false (JS-synthesis path)")
-        }
+        },
         other => return Err(format!("FAIL: mouseup — got {other:?}").into()),
     }
 
@@ -464,7 +493,7 @@ fn run_input_test(
     {
         Some("keydown:a trusted=false") => {
             println!("PASS: keydown — isTrusted=false (JS-synthesis path)")
-        }
+        },
         other => return Err(format!("FAIL: keydown — got {other:?}").into()),
     }
     Ok(())
@@ -501,7 +530,7 @@ fn run_download_test(producer: &WebKit6Producer) -> Result<(), Box<dyn std::erro
         }) => {
             println!("DownloadStarted id={id:?} url={url} dest={destination_path:?}");
             destination_path
-        }
+        },
         Some(other) => return Err(format!("FAIL: unexpected event {other:?}").into()),
         None => return Err("FAIL: DownloadStarted never fired".into()),
     };
@@ -514,12 +543,12 @@ fn run_download_test(producer: &WebKit6Producer) -> Result<(), Box<dyn std::erro
             id, error: None, ..
         }) => {
             println!("DownloadFinished id={id:?} (no error)");
-        }
+        },
         Some(NavigationEvent::DownloadFinished {
             id, error: Some(e), ..
         }) => {
             return Err(format!("FAIL: download id={id:?} reported error {e}").into());
-        }
+        },
         Some(other) => return Err(format!("FAIL: unexpected event {other:?}").into()),
         None => return Err("FAIL: DownloadFinished never fired".into()),
     }

@@ -31,6 +31,7 @@ MODES=(
     --scripted
     --input-test
     --cookie-test
+    --profile-test
     --scheme-test
     --popup-test
     --download-test

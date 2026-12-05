@@ -225,13 +225,13 @@ pub(crate) fn validate_platform_browser_controls(
         return Err("browser-test: WebView2 unexpectedly serialized interaction state".into());
     }
     match producer.restore_interaction_state(b"not-a-webview2-state") {
-        Err(scrying::WebSurfaceError::Unsupported(_)) => {}
+        Err(scrying::WebSurfaceError::Unsupported(_)) => {},
         Err(error) => return Err(error.into()),
         Ok(()) => {
             return Err(
                 "browser-test: WebView2 interaction-state restore unexpectedly succeeded".into(),
             );
-        }
+        },
     }
 
     producer.reload()?;
@@ -255,7 +255,7 @@ pub(crate) fn validate_platform_browser_controls(
         ..WebSurfaceSettings::default()
     };
     match producer.apply_settings(&hard_throttle) {
-        Err(scrying::WebSurfaceError::Unsupported(_)) => {}
+        Err(scrying::WebSurfaceError::Unsupported(_)) => {},
         Err(error) => return Err(error.into()),
         Ok(()) => return Err("browser-test: WebView2 hard throttle unexpectedly succeeded".into()),
     }

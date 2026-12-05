@@ -1,0 +1,100 @@
+# Backend parity and stability plan
+
+**Status (2026-12-04): in progress.**
+
+## Goal
+
+Make dependency resolution registry-only and bounded, align the crate workspace
+on wgpu 30, give a newcomer a working rendered-page path, and replace every
+unresolved parity-matrix cell with a tested result. Put macOS capture permission
+and overlay behavior first in public guidance, record actual Intel capture
+behavior, state WPE limits before its setup steps, and run a ten-minute resource
+stability gate for every backend.
+
+## Phases and done-conditions
+
+### Dependency and newcomer path
+
+- Every direct dependency uses a capped version requirement; no dependency has
+  a Git source. `grafting` resolves from crates.io.
+- Workspace demos/default resolution use wgpu 30; Scry keeps its supported
+  wgpu 28 and 29 opt-in rows, and the demo README path reaches a visible page.
+- A fresh registry consumer validates the released crate shape without a Git
+  dependency.
+
+### Backend parity
+
+- Every cell in `docs/parity-matrix.md` is ✔, ⚠, or ✘, with a reproducible test
+  or an explicit assertion for each outcome; no `?` remains.
+- WebKitGTK 6 input's `isTrusted` and gesture limitations are prominent and its
+  supported input path is runtime-tested.
+- WPE resize, touch, overlay, and process-lifetime constraints appear before
+  deployment instructions.
+- WKWebView documentation states at the top that native overlay is the default
+  and live ScreenCaptureKit frames require Screen Recording permission.
+- Intel Mac capture has a current, hardware-specific pass/fail result with the
+  failing or passing cadence measured on the same gate as Apple Silicon.
+
+### Stability
+
+- Each backend has a repeatable ten-minute producer/frame stress command with
+  bounded counters for live resources, acquired/released frames, and failures.
+- Windows ten-minute run is executed locally. macOS Intel/Apple Silicon and
+  Linux native runs are recorded by the coordinator with host and backend
+  details.
+- A dated plan receipt records exact commands, hardware, duration, counts, and
+  outcome. Local captures remain under `Code/testing/wgpu-scry/`.
+
+## Findings (2026-12-04)
+
+- The checkout was clean on `main`; it has no repo-level agent instructions.
+- `scrying/Cargo.toml` has `grafting` from the `wgpu-graft` Git branch while
+  declaring registry version `0.6.2`.
+- The parity matrix had unresolved cells in touch, IME, find/PDF, profile, and
+  process recovery. Public capability responses now answer those rows; separate
+  native DOM/storage/capture checks remain identified below.
+- `WkWebViewProducer` begins in native child overlay mode and only starts
+  ScreenCaptureKit after an explicit call. The macOS demo's capture test is
+  permission-gated and ordinary suite excludes it.
+- README and WPE deployment docs already describe limits, but not up front.
+- Mark ruled to keep the established `wgpu-28` and `wgpu-29` library rows
+  while workspace demos/default resolution stay on wgpu 30. Scry's tested
+  wgpu-31 source delta is retained outside the manifest until Graft publishes
+  a registry release with its matching row.
+
+## Progress
+
+- 2026-12-04: Assessment completed; baseline native commands sent to the
+  coordinator. Implementation and native qualification are underway.
+- 2026-12-04: Switched `grafting` to crates.io, moved macOS overlay/permission
+  and WPE constraints to public front matter, added feature-capability answers,
+  and built sustained producer/frame stress modes. Linux profile modes now
+  exercise separate persistent stores, cross-store separation, and store
+  survival after producer recreation, but still need native execution.
+- 2026-12-04: Windows WebView2 stress completed: 3,272 acquired frames over
+  600,017 ms, exit 0, seven visible processes, no access-denied samples.
+  Minute-2 versus final-minute median changes: +3,213,312 private bytes,
+  +9,029,632 RSS bytes, and −60 handles. This is a measured trend, not a
+  general leak-free claim. See the plan receipt.
+- 2026-12-04: Apple Silicon ScreenCaptureKit stress completed: 34,486 frames
+  over 600,013 ms; sampler exit 0. Observable-tree RSS fell 1,179,648 bytes
+  between after-warmup and last-minute medians; fds remained at 16. See receipt.
+- 2026-12-04: The opt-in Scry wgpu-31 source compiled on Windows against local
+  Graft 0.6.3 and wgpu 31.0.1 using a command-only Cargo patch. The tested
+  delta is saved outside the published manifest; registry resolution remains
+  on the healthy wgpu-28/29/30 rows until Graft's registry release.
+  The patch and apply instructions are at
+  `Code/testing/wgpu-scry/wgpu-31-opt-in.patch`.
+- Remaining native qualification: Fedora WPE ten-minute stress, WebKitGTK 6
+  input, and Intel Mac SCK. Prior Intel hardware evidence shows very low
+  completed-frame cadence at one large resize, so current hardware results
+  must precede any threshold change. Windows WebView2 native touch reports
+  Partial: a headed public-API probe received pointerup only, with a mismatched
+  ID and no pointerdown. Its trusted mouse and keyboard DOM checks pass.
+- 2026-12-05: GTK 4.1, GTK 6.0, and WPE Linux stress each completed 600 seconds
+  with continued frame progress; GTK 3/6 producer profile isolation and
+  persistence passed. GTK 3 input produced trusted DOM effects; GTK 6 input
+  produced the documented untrusted JS-synthesized effects. WPE limits were
+  read from its native capability response.
+- 2026-12-05: Windows headed probes confirmed the Partial touch result and
+  passed trusted SendMouseInput move/wheel DOM effects plus keyboard input.

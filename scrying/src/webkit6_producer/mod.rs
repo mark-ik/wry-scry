@@ -105,9 +105,16 @@ fn gtk6_features() -> WebSurfaceFeatureCapabilities {
         pointer_input: CapabilityStatus::Partial(
             "GTK 4 pointer forwarding is JS-synthesized and may not preserve native event trust or device metadata.",
         ),
+        touch_input: CapabilityStatus::Partial(
+            "Touch is synthesized as untrusted JavaScript PointerEvents, not native input.",
+        ),
         ime: CapabilityStatus::Partial(
             "GTK 4 exposes host keyboard/commit and caret observability, but does not forward native preedit text.",
         ),
+        find_in_page: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
+        pdf_rendering: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
+        profile_isolation: CapabilityStatus::Supported,
+        process_recovery: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
         accessibility: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
         degradation_reasons: vec![
             "GTK 4 CPU snapshots are blocking and must be requested through acquire_frame.",
@@ -128,5 +135,10 @@ mod tests {
         assert!(matches!(caps.features.drag_drop, CapabilityStatus::Partial(_)));
         assert!(matches!(caps.features.ime, CapabilityStatus::Partial(_)));
         assert!(matches!(caps.features.devtools, CapabilityStatus::Unsupported(_)));
+        assert!(matches!(caps.features.touch_input, CapabilityStatus::Partial(_)));
+        assert!(matches!(caps.features.find_in_page, CapabilityStatus::Unsupported(_)));
+        assert!(matches!(caps.features.pdf_rendering, CapabilityStatus::Unsupported(_)));
+        assert_eq!(caps.features.profile_isolation, CapabilityStatus::Supported);
+        assert!(matches!(caps.features.process_recovery, CapabilityStatus::Unsupported(_)));
     }
 }

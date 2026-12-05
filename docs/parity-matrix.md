@@ -6,10 +6,12 @@ trait (or producer-inherent API) can surface to the host.
 
 Legend:
 
-- ✔ — implemented and runtime-exercised on this backend.
+- ✔ — producer exposes the operation and reports it supported; runtime
+  exercise is noted separately where a headed/platform gate exists.
 - ⚠ — implemented but with a documented caveat (see footnotes).
 - ✘ — not implemented / structurally unavailable on this backend.
-- ? — source doesn't clearly indicate support; treat as unverified.
+- `✘` — no supported host-facing operation; the producer reports it
+  unsupported through `WebSurfaceFeatureCapabilities`.
 
 Authoritative sources for this matrix:
 [`scrying/src/webview2_composition_producer.rs`](../scrying/src/webview2_composition_producer.rs),
@@ -19,30 +21,33 @@ Authoritative sources for this matrix:
 [`scrying/src/wpe_producer/mod.rs`](../scrying/src/wpe_producer/mod.rs),
 [`docs/wpe-deployment.md`](wpe-deployment.md), and the
 [Phase 4 strategy doc](../design_docs/2026-05-15_phase4_strategy.md).
-Demo flag coverage in [`README.md`](../README.md) is what makes a row
-"runtime-exercised" rather than "compiles."
+`WebSurfaceFeatureCapabilities` is the producer's host-facing support answer
+for touch, IME, find, PDF, profile isolation, and process recovery. Backend
+unit tests assert these answers; they do not claim an end-to-end runtime test
+of every operation. The demo suites cover the individual runtime operations
+listed in their mode descriptions.
 
 | Capability | WebView2 (Windows) | WKWebView (macOS) | WebKitGTK 4.1 (`webkitgtk-fallback`) | WebKitGTK 6.0 (`webkit6`) | WPE (`wpe`) |
 | --- | --- | --- | --- | --- | --- |
 | Frame transport | Shared D3D11 texture via WGC (`ImportedTexture`) [^win-frame] | CPU snapshot + ScreenCaptureKit → `IOSurface`/`MTLTexture` (`ImportedTexture`) [^mac-frame] | CPU snapshot (`CpuRgba`) via `webkit_web_view_get_snapshot` | CPU snapshot (`CpuRgba`) via `GtkWidgetPaintable` → `GskRenderer::render_texture` → `GdkTextureDownloader`, with legacy `webkit_web_view_get_snapshot` fallback; GPU import ⚠ [^wk6-dmabuf] | DMABUF fds + optional `VkSemaphore` opaque fd (`DmaBufImage`) [^wpe-dcc] |
 | Navigation (load HTML, load URL, wait_for_load) | ✔ | ✔ | ✔ | ✔ | ✔ |
 | Resize at runtime | ✔ | ✔ | ✔ | ✔ | ⚠ [^wpe-resize] |
-| Keyboard input dispatch | ✔ | ✔ | ✔ | ⚠ [^wk6-input-js-only] | ✔ |
-| Mouse input dispatch | ✔ | ✔ | ✔ | ⚠ [^wk6-input-js-only] | ✔ |
+| Keyboard input dispatch | ✔ [^win-native-input] | ✔ | ✔ [^gtk-input] | ⚠ [^wk6-input-js-only] | ✔ |
+| Mouse input dispatch | ✔ [^win-native-input] | ✔ | ✔ [^gtk-input] | ⚠ [^wk6-input-js-only] | ✔ |
 | Pointer input dispatch (pen/stylus) | ✔ | ✔ | ✔ | ⚠ [^wk6-input-js-only] | ✔ |
-| Touch input dispatch | ? [^win-touch] | ? [^mac-touch] | ? [^gtk-touch] | ? [^wk6-touch] | ⚠ [^wpe-touch] |
+| Touch input dispatch | ✘ [^win-touch] | ⚠ [^mac-touch] | ⚠ [^gtk-touch] | ⚠ [^wk6-touch] | ✘ [^wpe-touch] |
 | Scroll input dispatch | ✔ | ✔ | ✔ | ⚠ [^wk6-input-js-only] | ✔ |
 | Cookie get/set/delete | ✔ | ✔ | ✔ | ✔ | ✔ |
 | Custom URL scheme handlers | ✔ | ✔ | ✔ | ✔ | ✔ [^wpe-scheme-coverage] |
 | Cursor-shape reporting | ✔ | ✔ | ✔ | ✔ [^wk6-cursor-coverage] | ✔ [^wpe-cursor-coverage] |
-| IME observability (focus/change/blur) | ⚠ [^win-ime] | ? [^mac-ime] | ✔ | ✔ [^wk6-ime-coverage] | ✔ |
+| IME observability (focus/change/blur) | ⚠ [^win-ime] | ✔ | ⚠ | ⚠ [^wk6-ime-coverage] | ✔ |
 | Script-message bridge (host ↔ page postMessage) | ✔ | ✔ | ✔ | ✔ | ✔ |
 | Download lifecycle observability | ✔ | ✔ | ✔ | ✔ | ✔ |
 | Drag/drop | ✔ [^win-drag] | ✘ [^mac-drag] | ✔ [^gtk-drag] | ⚠ [^wk6-drag] | ✘ [^wpe-drag] |
-| Find-in-page | ✔ | ✔ | ? | ? [^wk6-find] | ✘ |
-| PDF rendering | ✔ | ✔ | ? | ? [^wk6-pdf] | ✘ |
-| Profile data isolation | ✔ | ✔ | ? | ? [^wk6-profile] | ✔ |
-| Process-isolation/recovery | ✔ | ✔ | ✔ | ? [^wk6-process] | ? [^wpe-process] |
+| Find-in-page | ✔ | ✔ | ✘ [^gtk-find-pdf] | ✘ [^wk6-find] | ✘ |
+| PDF rendering | ✔ | ✔ | ✘ [^gtk-find-pdf] | ✘ [^wk6-pdf] | ✘ |
+| Persistent profile isolation | ✔ | ✔ | ✔ [^gtk-profile] | ✔ [^wk6-profile] | ✘ [^wpe-profile] |
+| Process-isolation/recovery | ✔ | ✔ | ✔ | ✘ [^wk6-process] | ✘ [^wpe-process] |
 
 [^win-frame]: WebView2 composition-controller → WinComp visual →
 `Windows.Graphics.Capture::CreateFromVisual` → `Bgra8Unorm` D3D11
@@ -76,12 +81,10 @@ Honored correctly on hosted (non-headless) WPE targets and on
 WebKitGTK 4.1 / 6.0. See
 [`docs/wpe-deployment.md#toplevel-resize-is-a-no-op`](wpe-deployment.md#toplevel-resize-is-a-no-op).
 
-[^wpe-touch]: Touch dispatch through `wpe_view_event` blocks
-indefinitely on headless WPE (the dispatch path expects
-`WPEGestureController` + `WPEScreen` state headless doesn't provide).
-The scrying → WPEEvent translation layer is unit-test covered; only
-end-to-end dispatch is blocked on headless. Mouse and pen paths are
-unaffected. See
+[^wpe-touch]: Touch dispatch through `wpe_view_event` blocks indefinitely on
+headless WPE because its gesture-controller/screen state is absent. The
+producer's tested capability response reports touch unsupported, allowing a
+host to avoid entering the blocking path. Mouse and pen are unaffected. See
 [`docs/wpe-deployment.md#touch-input-hangs`](wpe-deployment.md#touch-input-hangs).
 
 [^wpe-scheme-coverage]: Scheme handler registration ships and matches
@@ -103,12 +106,16 @@ guardrail comment in
 and [4c.4.2 in the strategy doc](../design_docs/2026-05-15_phase4_strategy.md).
 
 [^wpe-process]: WPE's process model couples one `WebKitWebView` to one
-process-global headless `WPEDisplay`; constructing a second producer
-in the same process has been observed to SIGABRT (parallel) or hang
-in WebKit teardown (sequential). Production callers hold one producer
-per process or spawn a subprocess per producer. There is no
-`web-process-terminated` recovery handler wired today. See
+process-global headless `WPEDisplay`; constructing a second producer in one
+process has been observed to abort or hang in teardown. There is no
+`web-process-terminated` recovery handler; the capability response reports
+recovery unsupported. See
 [`docs/wpe-deployment.md#one-wpe-display-per-process`](wpe-deployment.md#one-wpe-display-per-process).
+
+[^wpe-profile]: WPE constructs an ephemeral `WebKitNetworkSession` and does
+not configure cookie persistence. `WpeProducerConfig::data_dir` currently
+scopes downloads, not browser profile storage; its capability response marks
+persistent profile isolation unsupported.
 
 [^wk6-dmabuf]: Phase A.8 wired the paintable-render capture path
 (`GtkWidgetPaintable` → `GskRenderer::render_texture` → `GdkTexture`)
@@ -141,20 +148,25 @@ future native upgrade would route through `gtk4::GestureClick`
 controller synthesis or direct `GdkSurface` event-queue manipulation,
 both materially harder than the GTK 3 `gtk_main_do_event` call. See
 [`scrying/src/webkit6_producer/input.rs`](../scrying/src/webkit6_producer/input.rs)
-module doc.
+module doc. Fedora 44's `demo-linux6 --input-test` passed the DOM-effect probe:
+mousedown, mouseup, and keydown arrive with `isTrusted === false` as stated.
 
-[^wk6-touch]: WebKitGTK 6.0 has no `--touch-test` flag in the
-demo-linux6 suite, and the JS-synthesis input path
-(`webkit6_producer/input.rs`) doesn't ship a `TouchEvent` builder.
-Marked `?` rather than guessing.
+Touch, find/PDF, profile, and process rows are driven by the corresponding
+`WebSurfaceFeatureCapabilities` fields. The native feature-probe unit tests
+assert the reported result for each backend: `unknown_host_on_windows_does_not_promise_imported_texture`,
+`wkwebview_matrix_reports_async_script_and_remaining_limits`,
+`capability_matrix_names_gtk_degradations`,
+`capability_matrix_names_gtk6_degradations`, and `live_wpe_claims_dmabuf_import`.
+These tests establish producer support status, not end-to-end browser behavior.
+
+[^wk6-touch]: WebKitGTK 6.0 reports touch as partial because its input path
+creates untrusted JavaScript PointerEvents rather than native touch events.
+This is distinct from mouse/pen support and is covered by the capability probe.
 
 [^wk6-cursor-coverage]: `mouse-target-changed` → `CursorShape`
 translation ships and is unit-tested in `webkit6_producer/cursor.rs`;
-end-to-end runtime coverage requires a real DOM hover, deferred until
-a non-headless webkit6 host exists (same `?` → ✔ standard the WPE
-column applies to the analogous WPE row, except here cursor reporting
-is signal-driven from the engine and is structurally identical to the
-GTK 3 producer — ✔ with the deferred-runtime caveat).
+end-to-end runtime coverage requires a real DOM hover and a non-headless
+WebKit6 host.
 
 [^wk6-ime-coverage]: `scryIme` UCM handler + DOM
 focusin/focusout/input/selectionchange observer ships and is
@@ -172,33 +184,40 @@ GTK 3 has the same JS-synthesis path PLUS the
 fidelity is materially lower than GTK 3's native path; a future
 `gtk4::GestureDrag`-based upgrade would close the gap.
 
-[^wk6-find]: WebKitGTK 6.0 has no `--find-test` flag in the
-demo-linux6 suite. Marked `?` rather than guessing — webkit6 exposes
-the same `WebViewExt::find_controller` API as the GTK 3 line, but
-the producer doesn't currently surface a host-facing find API.
+[^wk6-find]: WebKitGTK 6.0 has no producer-facing find operation; the
+underlying `WebViewExt::find_controller` is not surfaced. The producer reports
+`find_in_page: Unsupported`.
 
-[^wk6-pdf]: WebKitGTK 6.0 has no `--pdf-test` flag in the demo-linux6
-suite. Marked `?` rather than guessing.
+[^wk6-pdf]: WebKitGTK 6.0 has no producer-facing PDF rendering operation and
+reports `pdf_rendering: Unsupported`.
 
-[^wk6-profile]: Same `?` the GTK 3 row carries — the producer uses a
-host-supplied `data_dir` and constructs an isolated `NetworkSession`
-against it, so profile isolation is structurally present, but no
-`--profile-test` flag exercises it in demo-linux6.
+[^gtk-profile]: The producer configures WebKit's cookie manager to persist
+SQLite cookies under each producer's data directory. `demo-linux
+--profile-test` creates two producers, checks bidirectional cookie isolation,
+drops and recreates both, and verifies persistence; passed on T-PC Fedora 44.
 
-[^wk6-process]: Same `?` the WPE row carries — the producer doesn't
-wire a `web-process-terminated` recovery handler today.
+[^wk6-profile]: The producer configures its `NetworkSession` cookie manager to
+persist SQLite cookies under each producer's host-supplied `data_dir`.
+`demo-linux6 --profile-test` checks bidirectional isolation and producer-
+recreation persistence; passed on T-PC Fedora 44.
 
-[^win-touch]: WebView2 has no `--touch-test` flag in the demo-win
-suite; the producer's input surface is mouse/pointer/keyboard. Native
-WebView2 supports `SendPointerInput` with a `Touch` pointer kind, but
-no scrying-side runtime test exercises it. Marked `?` rather than
-guessing.
+[^wk6-process]: WebKitGTK 6.0 does not register a `web-process-terminated`
+recovery handler and reports process recovery unsupported.
 
-[^mac-touch]: WKWebView has no `--touch-test` flag in the demo-mac
-suite. Marked `?` rather than guessing.
+[^mac-touch]: WKWebView's pointer API accepts the Touch kind but maps it to
+mouse events. Its capability response marks this partial; it does not claim
+touch-specific DOM semantics.
 
-[^gtk-touch]: WebKitGTK has no `--touch-test` flag in the demo-linux
-suite. Marked `?` rather than guessing.
+[^gtk-touch]: GTK dispatch may produce native pointer events but falls back to
+untrusted JavaScript PointerEvents when native dispatch is unavailable. Its
+capability response marks this partial.
+
+[^gtk-input]: Fedora 44's headed `demo-linux --input-test` checked the page's
+DOM effects for mouse down/up and keyboard down; all arrived as trusted events
+through the native GdkEvent path.
+
+[^gtk-find-pdf]: WebKitGTK 4.1 does not expose host-facing find-in-page or PDF
+rendering operations; both capability responses report unsupported.
 
 [^win-ime]: WebView2 reports editable focus/change/blur with caret geometry.
 `demo-win --ime-bridge-test` exercises the host-owned winit/CDP bridge,
@@ -208,10 +227,19 @@ input. Downstream adapters must preserve the editable-state payload to use that
 bridge; Mere currently reduces these events to diagnostic text. See
 [the Windows target](../design_docs/2026-05-11_windows_webview2_target.md).
 
-[^mac-ime]: WKWebView has no `--ime-test` flag in the demo-mac suite,
-and the module doc does not describe a JS-side IME observability path
-analogous to the GTK / WPE `scryIme` handler. Marked `?` rather than
-guessing.
+[^win-touch]: On the headed Windows demo, `SendPointerInput` accepted the
+touch activate/enter/down/up calls, but the page received no DOM `pointerdown`;
+a `pointerup` arrived with pointer ID 2 rather than requested ID 42.
+`--touch-test` preserves this as an executable negative probe; the public
+capability reports Partial because the native API accepts input but does not
+deliver a usable touch sequence in this runtime. This says nothing about
+physical touchscreen delivery outside the injected composition path.
+
+[^win-native-input]: The headed `demo-win --scripted` probe checks the actual
+DOM effects of `SendMouseInput` (trusted move and wheel events) and the
+producer keyboard path (text `abc` reaches the focused input). The keyboard
+path uses WebView2 CDP `Input`; this is not a claim about native OS IME, which
+remains host-driven.
 
 [^win-drag]: WebView2 exposes the native `DragEnter` / `DragOver` /
 `DragLeave` API on the composition controller; see

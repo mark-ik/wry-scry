@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dpi::PhysicalSize;
 use scrying::webkitgtk_producer::{WebKitGtkProducer, WebKitGtkProducerConfig};
@@ -67,6 +67,15 @@ document.addEventListener('keydown', function(e) {
 });
 </script></body></html>"#;
 
+const STRESS_HTML: &str = r#"<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;width:100%;height:100%;display:grid;place-items:center;color:white;
+font:32px system-ui;background:hsl(200 65% 30%)}
+</style></head><body>WebKitGTK 4.1 stress <span id="tick">0</span><script>
+let n=0;setInterval(()=>{n++;document.body.style.background=`hsl(${n*31%360} 65% 30%)`;
+document.querySelector('#tick').textContent=n},250);
+setInterval(()=>window.chrome.webview.postMessage('stress:'+n),1000);
+</script></body></html>"#;
+
 fn main() -> ExitCode {
     // WebKitGTK 2.40+ uses a DMABUF-based renderer plus accelerated
     // compositing by default. Both paths require GDK to successfully
@@ -91,7 +100,7 @@ fn main() -> ExitCode {
         Err(err) => {
             eprintln!("demo-linux: {err}");
             ExitCode::FAILURE
-        }
+        },
     }
 }
 
@@ -103,6 +112,7 @@ struct Args {
     scripted: bool,
     input_test: bool,
     cookie_test: bool,
+    profile_test: bool,
     scheme_test: bool,
     popup_test: bool,
     download_test: bool,
@@ -110,6 +120,7 @@ struct Args {
     ime_test: bool,
     drag_test: bool,
     text_test: bool,
+    stress_test: bool,
     width: u32,
     height: u32,
 }
@@ -125,6 +136,7 @@ impl Args {
             scripted: false,
             input_test: false,
             cookie_test: false,
+            profile_test: false,
             scheme_test: false,
             popup_test: false,
             download_test: false,
@@ -132,6 +144,7 @@ impl Args {
             ime_test: false,
             drag_test: false,
             text_test: false,
+            stress_test: false,
             width: 800,
             height: 600,
         };
@@ -139,29 +152,30 @@ impl Args {
             match arg.as_str() {
                 "--out" => {
                     out.output_path = args.next().ok_or("--out needs a path")?.into();
-                }
+                },
                 "--url" => {
                     out.url = Some(args.next().ok_or("--url needs a value")?);
-                }
+                },
                 "--width" => {
                     out.width = args
                         .next()
                         .ok_or("--width needs a value")?
                         .parse()
                         .map_err(|e| format!("invalid --width: {e}"))?;
-                }
+                },
                 "--height" => {
                     out.height = args
                         .next()
                         .ok_or("--height needs a value")?
                         .parse()
                         .map_err(|e| format!("invalid --height: {e}"))?;
-                }
+                },
                 "--snapshot-test" => out.snapshot_test = true,
                 "--probe-only" => out.probe_only = true,
                 "--scripted" => out.scripted = true,
                 "--input-test" => out.input_test = true,
                 "--cookie-test" => out.cookie_test = true,
+                "--profile-test" => out.profile_test = true,
                 "--scheme-test" => out.scheme_test = true,
                 "--popup-test" => out.popup_test = true,
                 "--download-test" => out.download_test = true,
@@ -169,10 +183,11 @@ impl Args {
                 "--ime-test" => out.ime_test = true,
                 "--drag-test" => out.drag_test = true,
                 "--text-test" => out.text_test = true,
+                "--stress-test" => out.stress_test = true,
                 "--help" | "-h" => {
                     print_help();
                     std::process::exit(0);
-                }
+                },
                 _ => return Err(format!("unknown arg: {arg}")),
             }
         }
@@ -187,7 +202,7 @@ fn print_help() {
     println!("                  [--snapshot-test] [--scripted] [--input-test] [--cookie-test]");
     println!("                  [--scheme-test] [--popup-test] [--download-test]");
     println!("                  [--cursor-test] [--ime-test] [--drag-test] [--text-test]");
-    println!("                  [--probe-only]");
+    println!("                  [--probe-only] [--profile-test] [--stress-test]");
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -199,6 +214,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     println!("backend: {:?}", caps.backend);
     println!("preferred mode: {:?}", caps.preferred_mode);
     println!("CPU snapshot: {:?}", caps.cpu_snapshot);
+    println!("features: {:#?}", caps.features);
     println!("reason: {}", caps.reason);
     if args.probe_only {
         return Ok(());
@@ -254,6 +270,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args.cookie_test {
         return run_cookie_test(&producer);
     }
+    if args.profile_test {
+        return run_profile_test(PhysicalSize::new(args.width, args.height));
+    }
     if args.scheme_test {
         return run_scheme_test(&mut producer, nav_timeout);
     }
@@ -275,16 +294,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args.text_test {
         return run_text_test(&mut producer, nav_timeout);
     }
+    if args.stress_test {
+        producer.navigate_to_string(STRESS_HTML, nav_timeout)?;
+        return run_stress_test(&mut producer);
+    }
 
     match &args.url {
         Some(url) => {
             println!("navigating to {url}");
             producer.navigate_to_url(url, nav_timeout)?;
-        }
+        },
         None => {
             println!("navigating to inline HTML");
             producer.navigate_to_string(DEFAULT_HTML, nav_timeout)?;
-        }
+        },
     }
     println!("committed: {:?}", producer.committed_uri());
 
@@ -311,14 +334,75 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             pixels.save(&args.output_path)?;
             println!("wrote {}", args.output_path.display());
-        }
+        },
         other => {
             return Err(
                 format!("FAIL: expected CpuRgba frame, got mode {:?}", other.mode()).into(),
             );
-        }
+        },
     }
     Ok(())
+}
+
+fn run_stress_test(producer: &mut WebKitGtkProducer) -> Result<(), Box<dyn std::error::Error>> {
+    use std::hash::{Hash, Hasher};
+
+    let context = glib::MainContext::default();
+    let mut started_at = None;
+    let mut heartbeat_at = Instant::now();
+    let mut frames = 0u64;
+    let mut messages = 0u64;
+    let mut previous_frames = 0u64;
+    let mut previous_messages = 0u64;
+    let mut heartbeat_hash = None;
+    let mut changed_frames = 0u64;
+    let mut failures = 0u64;
+    loop {
+        context.iteration(false);
+        let frame = producer.acquire_frame()?;
+        let WebSurfaceFrame::CpuRgba { pixels, .. } = frame else {
+            return Err(format!("stress expected CpuRgba, got {:?}", frame.mode()).into());
+        };
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        pixels.as_raw().hash(&mut hasher);
+        let hash = hasher.finish();
+        frames = frames.saturating_add(1);
+        if heartbeat_hash.is_some_and(|previous| previous != hash) {
+            changed_frames = changed_frames.saturating_add(1);
+        }
+        while producer.poll_web_message().is_some() {
+            messages = messages.saturating_add(1);
+        }
+        let now = Instant::now();
+        let started = *started_at.get_or_insert(now);
+        if now.duration_since(heartbeat_at) >= Duration::from_secs(5) {
+            if frames <= previous_frames
+                || messages <= previous_messages
+                || heartbeat_hash == Some(hash)
+            {
+                failures = failures.saturating_add(1);
+            }
+            println!("SCRY_STRESS frames={frames}");
+            previous_frames = frames;
+            previous_messages = messages;
+            heartbeat_hash = Some(hash);
+            heartbeat_at = now;
+        }
+        if now.duration_since(started) >= Duration::from_secs(600) {
+            if frames > 0 && changed_frames > 0 && messages > 0 && failures == 0 {
+                println!(
+                    "SCRY_STRESS_DONE frames={frames} elapsed_ms={}",
+                    now.duration_since(started).as_millis()
+                );
+                return Ok(());
+            }
+            return Err(format!(
+                "SCRY_STRESS_FAIL frames={frames} messages={messages} failures={failures}"
+            )
+            .into());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 const DRAG_HTML: &str = r#"<!doctype html>
@@ -391,7 +475,7 @@ fn run_drag_test(
         Some("drop@200,150") => {
             println!("PASS: drop reached the drop zone");
             Ok(())
-        }
+        },
         other => Err(format!("FAIL: drop — got {other:?}").into()),
     }
 }
@@ -425,12 +509,12 @@ fn run_text_test(
                 if let Some(rest) = msg.strip_prefix("value=") {
                     last_value = Some(rest.to_string());
                 }
-            }
+            },
             None => {
                 if std::time::Instant::now() >= deadline {
                     break;
                 }
-            }
+            },
         }
         if last_value.as_deref() == Some("hi") {
             break;
@@ -440,7 +524,7 @@ fn run_text_test(
         Some("hi") => {
             println!("PASS: send_text round-tripped \"hi\" into the focused input");
             Ok(())
-        }
+        },
         Some(other) => Err(format!("FAIL: input value ended as {other:?}, expected \"hi\"").into()),
         None => Err("FAIL: input element never observed any keystrokes".into()),
     }
@@ -498,7 +582,7 @@ fn run_cursor_test(
         Some(CursorShape::Pointer) => {
             println!("PASS: hovering link surfaced CursorShape::Pointer");
             Ok(())
-        }
+        },
         Some(other) => Err(format!("FAIL: got unexpected cursor shape {other:?}").into()),
         None => Err("FAIL: never observed Pointer cursor".into()),
     }
@@ -569,7 +653,7 @@ fn run_download_test(producer: &WebKitGtkProducer) -> Result<(), Box<dyn std::er
         }) => {
             println!("DownloadStarted id={id:?} url={url} dest={destination_path:?}");
             destination_path
-        }
+        },
         Some(other) => return Err(format!("FAIL: unexpected event {other:?}").into()),
         None => return Err("FAIL: DownloadStarted never fired".into()),
     };
@@ -582,12 +666,12 @@ fn run_download_test(producer: &WebKitGtkProducer) -> Result<(), Box<dyn std::er
             id, error: None, ..
         }) => {
             println!("DownloadFinished id={id:?} (no error)");
-        }
+        },
         Some(NavigationEvent::DownloadFinished {
             id, error: Some(e), ..
         }) => {
             return Err(format!("FAIL: download id={id:?} reported error {e}").into());
-        }
+        },
         Some(other) => return Err(format!("FAIL: unexpected event {other:?}").into()),
         None => return Err("FAIL: DownloadFinished never fired".into()),
     }
@@ -663,10 +747,10 @@ fn run_popup_test(
         {
             println!("PASS: NewWindowRequested fired with the popup URL");
             Ok(())
-        }
+        },
         Some(NavigationEvent::NewWindowRequested { url }) => {
             Err(format!("FAIL: unexpected popup URL: {url:?}").into())
-        }
+        },
         Some(other) => Err(format!("FAIL: unexpected event {other:?}").into()),
         None => Err("FAIL: NewWindowRequested never fired".into()),
     }
@@ -689,7 +773,7 @@ fn run_scheme_test(
         Some("scheme served: scry://hello") => {
             println!("PASS: scry:// scheme handler served the page");
             Ok(())
-        }
+        },
         Some(other) => Err(format!("FAIL: unexpected scheme message {other:?}").into()),
         None => Err("FAIL: scheme handler never delivered a page-side message".into()),
     }
@@ -721,10 +805,10 @@ fn run_cookie_test(producer: &WebKitGtkProducer) -> Result<(), Box<dyn std::erro
     match cookies.iter().find(|c| c.name == "scrying_test") {
         Some(c) if c.value == "phase2d" => {
             println!("PASS: cookie round-tripped (name=scrying_test value=phase2d)")
-        }
+        },
         Some(c) => {
             return Err(format!("FAIL: cookie value differs — got {:?}", c.value).into());
-        }
+        },
         None => return Err("FAIL: cookie not present after set_cookie".into()),
     }
 
@@ -737,6 +821,82 @@ fn run_cookie_test(producer: &WebKitGtkProducer) -> Result<(), Box<dyn std::erro
     }
     println!("PASS: cookie absent after delete_cookie");
     Ok(())
+}
+
+/// Verify that two producers configured with different WebsiteDataManager
+/// directories do not share persistent cookies. This is a browser-store test,
+/// not a check of the capability flag or of separate in-memory contexts.
+fn run_profile_test(size: PhysicalSize<u32>) -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!("scrying-profile-test-{}", std::process::id()));
+    if root.exists() {
+        std::fs::remove_dir_all(&root)?;
+    }
+    let dir_a = root.join("profile-a");
+    let dir_b = root.join("profile-b");
+    std::fs::create_dir_all(&dir_a)?;
+    std::fs::create_dir_all(&dir_b)?;
+    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let a = WebKitGtkProducer::new(WebKitGtkProducerConfig::new(size, &dir_a))?;
+        let b = WebKitGtkProducer::new(WebKitGtkProducerConfig::new(size, &dir_b))?;
+        let url = "http://profile-isolation.test/";
+        let expires_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs_f64()
+            + 3600.0;
+        let cookie = |value: &str| Cookie {
+            name: "scrying_profile_isolation".into(),
+            value: value.into(),
+            domain: "profile-isolation.test".into(),
+            path: "/".into(),
+            expires_at: Some(expires_at),
+            is_secure: false,
+            is_http_only: false,
+            same_site: None,
+            partitioned: false,
+        };
+        a.set_cookie(&cookie("from-a"))?;
+        let a_has = a
+            .request_cookies_for_url(url)?
+            .iter()
+            .any(|c| c.name == "scrying_profile_isolation" && c.value == "from-a");
+        let b_empty = !b
+            .request_cookies_for_url(url)?
+            .iter()
+            .any(|c| c.name == "scrying_profile_isolation");
+        b.set_cookie(&cookie("from-b"))?;
+        let a_unchanged = a
+            .request_cookies_for_url(url)?
+            .iter()
+            .any(|c| c.name == "scrying_profile_isolation" && c.value == "from-a");
+        let b_has = b
+            .request_cookies_for_url(url)?
+            .iter()
+            .any(|c| c.name == "scrying_profile_isolation" && c.value == "from-b");
+        drop(a);
+        let a = WebKitGtkProducer::new(WebKitGtkProducerConfig::new(size, &dir_a))?;
+        let a_persisted = a
+            .request_cookies_for_url(url)?
+            .iter()
+            .any(|c| c.name == "scrying_profile_isolation" && c.value == "from-a");
+        drop(b);
+        let b = WebKitGtkProducer::new(WebKitGtkProducerConfig::new(size, &dir_b))?;
+        let b_persisted = b
+            .request_cookies_for_url(url)?
+            .iter()
+            .any(|c| c.name == "scrying_profile_isolation" && c.value == "from-b");
+        a.delete_cookie(&cookie("from-a"))?;
+        b.delete_cookie(&cookie("from-b"))?;
+        if a_has && b_empty && a_unchanged && b_has && a_persisted && b_persisted {
+            println!(
+                "PASS: persistent cookies are isolated across separate producer data directories and survive producer recreation"
+            );
+            Ok(())
+        } else {
+            Err(format!("FAIL: profile cookie isolation a_has={a_has} b_empty={b_empty} a_unchanged={a_unchanged} b_has={b_has} a_persisted={a_persisted} b_persisted={b_persisted}").into())
+        }
+    })();
+    std::fs::remove_dir_all(&root)?;
+    result
 }
 
 /// Synthesized input smoke. Loads a page with mouse + keyboard
@@ -773,10 +933,10 @@ fn run_input_test(
     {
         Some("mousedown@200,130 trusted=true") => {
             println!("PASS: mousedown — isTrusted=true (native GdkEvent path)")
-        }
+        },
         Some("mousedown@200,130 trusted=false") => {
             println!("PASS (degraded): mousedown — isTrusted=false (JS fallback path)")
-        }
+        },
         other => return Err(format!("FAIL: mousedown — got {other:?}").into()),
     }
 
@@ -793,10 +953,10 @@ fn run_input_test(
     {
         Some("mouseup@200,130 trusted=true") => {
             println!("PASS: mouseup — isTrusted=true (native GdkEvent path)")
-        }
+        },
         Some("mouseup@200,130 trusted=false") => {
             println!("PASS (degraded): mouseup — isTrusted=false (JS fallback path)")
-        }
+        },
         other => return Err(format!("FAIL: mouseup — got {other:?}").into()),
     }
 
@@ -815,10 +975,10 @@ fn run_input_test(
     {
         Some("keydown:a trusted=true") => {
             println!("PASS: keydown — isTrusted=true (native GdkEvent path)")
-        }
+        },
         Some("keydown:a trusted=false") => {
             println!("PASS (degraded): keydown — isTrusted=false (JS fallback path)")
-        }
+        },
         other => return Err(format!("FAIL: keydown — got {other:?}").into()),
     }
     Ok(())
@@ -840,7 +1000,7 @@ fn run_scripted(
         Some("hello from page") => println!("PASS: page → host initial message arrived"),
         Some(other) => {
             return Err(format!("FAIL: expected 'hello from page', got {other:?}").into());
-        }
+        },
         None => return Err("FAIL: page → host initial message timed out".into()),
     }
 
@@ -852,7 +1012,7 @@ fn run_scripted(
         Some("echo:ping") => println!("PASS: host → page round-trip arrived"),
         Some(other) => {
             return Err(format!("FAIL: expected 'echo:ping', got {other:?}").into());
-        }
+        },
         None => return Err("FAIL: host → page round-trip timed out".into()),
     }
     Ok(())

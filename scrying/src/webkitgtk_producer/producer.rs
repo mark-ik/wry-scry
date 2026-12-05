@@ -12,7 +12,10 @@ use std::rc::Rc;
 
 use dpi::PhysicalSize;
 use gtk::prelude::*;
-use webkit2gtk::{WebContext, WebView, WebViewExt, WebsiteDataManager};
+use webkit2gtk::{
+    CookieManagerExt, CookiePersistentStorage, WebContext, WebView, WebViewExt, WebsiteDataManager,
+    WebsiteDataManagerExt,
+};
 // `webkit2gtk::gio::Cancellable::NONE` is reached through the
 // `webkit2gtk` re-export in `run_input_js`; no separate import.
 
@@ -91,6 +94,14 @@ impl WebKitGtkProducer {
             .base_data_directory(&data_dir_str)
             .base_cache_directory(&data_dir_str)
             .build();
+        let cookie_manager = data_manager.cookie_manager().ok_or_else(|| {
+            WebSurfaceError::Platform("WebsiteDataManager has no cookie manager".into())
+        })?;
+        let cookie_path = config.data_dir.join("cookies.sqlite");
+        cookie_manager.set_persistent_storage(
+            &cookie_path.to_string_lossy(),
+            CookiePersistentStorage::Sqlite,
+        );
         let context = WebContext::with_website_data_manager(&data_manager);
         if !url_schemes.is_empty() {
             scheme_handler::register_all(&context, url_schemes);

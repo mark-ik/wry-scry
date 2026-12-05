@@ -24,7 +24,9 @@ This is the canonical index for active documentation in this repository.
 ## Active documents
 
 - [Documentation policy](DOC_POLICY.md): shared documentation rules and the Wgpu-scry local addendum.
+- [Backend parity and stability receipt](archive_docs/receipts/2026-12-04_backend-parity-and-stability_plan_receipts.md): Windows WebView2 ten-minute process-tree stress result.
 - [Platform ceilings and parity roadmap](2026-05-07_platform_ceilings.md): platform ceilings and macOS diagnostics evidence, including October 4 exact-source headed CI with unresolved Intel cadence; the RADV session-preflight gate has since passed.
+- [Backend parity and stability plan](2026-12-04_backend-parity-and-stability_plan.md): registry-only capped dependencies, wgpu 30 alignment, tested parity answers, and per-backend ten-minute resource stress gates.
 - [Browser-class parity checklist](2026-05-09_browser_parity_checklist.md): concrete browser capability and verification matrix, reconciled October 5 against retained Windows and Linux receipts.
 - [WKWebView SPI evaluation](2026-05-09_spi_evaluation.md): private-API research and public-API stop lines for macOS.
 - [Windows WebView2 integration target](2026-05-11_windows_webview2_target.md): Windows composition, capture, and input target shape.

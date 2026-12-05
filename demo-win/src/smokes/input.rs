@@ -6,6 +6,54 @@
 
 use super::super::*;
 
+pub(crate) fn validate_platform_touch_input(
+    producer: &mut scrying::PlatformWebSurfaceProducer,
+) -> Result<(), Box<dyn std::error::Error>> {
+    const HTML: &str = r#"<!doctype html><meta charset="utf-8">
+<body style="margin:0;width:420px;height:260px;touch-action:none;background:#eee">
+<script>
+for (const type of ['pointerdown','pointerup']) addEventListener(type, e =>
+  window.chrome.webview.postMessage(`touch:${e.type}:${e.pointerType}:${e.isTrusted}:${e.pointerId}`), true);
+window.chrome.webview.postMessage('touch:ready');
+</script></body>"#;
+    producer.navigate_to_string(HTML, std::time::Duration::from_secs(5))?;
+    wait_for_web_message(producer, "touch:ready", std::time::Duration::from_secs(2))?;
+    producer.move_focus(scrying::FocusReason::Programmatic)?;
+    let make_event = |kind, pressure| scrying::PointerInput {
+        kind,
+        device: scrying::PointerDevice::Touch,
+        pointer_id: 42,
+        point: (210, 130),
+        pressure,
+        tilt: (0.0, 0.0),
+    };
+    // Exercise the native touch sequence. SendPointerInput succeeds, but the
+    // current WebView2 runtime does not expose these injected touch events to
+    // the page's PointerEvent handlers.
+    producer.send_pointer_input(make_event(scrying::PointerEventKind::Activate, 0.0))?;
+    producer.send_pointer_input(make_event(scrying::PointerEventKind::Enter, 0.0))?;
+    producer.send_pointer_input(make_event(scrying::PointerEventKind::Down, 0.5))?;
+    producer.send_pointer_input(make_event(scrying::PointerEventKind::Up, 0.0))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(600);
+    let mut observed = Vec::new();
+    while std::time::Instant::now() < deadline {
+        pump_windows_messages_for(std::time::Duration::from_millis(16));
+        while let Some(message) = producer.poll_web_message() {
+            observed.push(message);
+        }
+    }
+    if observed.iter().any(|message| message.contains("touch:pointerdown")) {
+        return Err(format!(
+            "WebView2 touch support changed; a DOM pointerdown was delivered: {observed:?}, update the capability and this smoke"
+        )
+        .into());
+    }
+    println!(
+        "demo-win: touch-test: PASS - SendPointerInput did not deliver DOM pointerdown; observed events: {observed:?}"
+    );
+    Ok(())
+}
+
 pub(crate) fn keyboard_validate_enabled() -> bool {
     std::env::var("WEBVIEW_KEYBOARD_VALIDATE")
         .ok()
@@ -41,7 +89,7 @@ pub(crate) fn validate_platform_keyboard_smoke(
                 "demo-win: keyboard-test: PASS - SendInput delivered {value:?} to DOM in pure CompositionController"
             );
             Ok(())
-        }
+        },
         other => {
             // Failure path: dump HWND tree + GetFocus so the next reader can
             // see what state the smoke was in. Historically (pre-2026-05-13)
@@ -56,7 +104,7 @@ pub(crate) fn validate_platform_keyboard_smoke(
                 "WebView2 SendInput smoke timed out: expected {EXPECTED:?}, last observed {observed:?}. SendInput-to-DOM is known to work in pure CompositionController (verified 2026-05-13); investigate what disturbed focus."
             )
             .into())
-        }
+        },
     }
 }
 
@@ -579,7 +627,7 @@ fn cdp_key_fields(ch: char) -> Option<(u32, String, String)> {
         'a'..='z' => {
             let upper = ch.to_ascii_uppercase();
             Some((upper as u32, format!("Key{upper}"), ch.to_string()))
-        }
+        },
         'A'..='Z' => Some((ch as u32, format!("Key{ch}"), ch.to_string())),
         '0'..='9' => Some((ch as u32, format!("Digit{ch}"), ch.to_string())),
         _ => None,
@@ -811,14 +859,26 @@ pub(crate) fn validate_platform_scripted(
         kind: scrying::MouseEventKind::Move,
         virtual_keys: scrying::MouseVirtualKeys::default(),
         mouse_data: 0,
-        point: (32, 32),
+        // The headed Windows runner is at 200% DPI: WebView2 input uses
+        // physical pixels while DOM client coordinates are CSS pixels.
+        point: (64, 64),
     })?;
+    wait_for_web_message(
+        producer,
+        "scripted:mousemove:true:32:32",
+        std::time::Duration::from_secs(2),
+    )?;
     producer.send_mouse_input(scrying::MouseInput {
         kind: scrying::MouseEventKind::Wheel,
         virtual_keys: scrying::MouseVirtualKeys::default(),
         mouse_data: 120,
         point: (32, 32),
     })?;
+    wait_for_web_message(
+        producer,
+        "scripted:wheel:true",
+        std::time::Duration::from_secs(2),
+    )?;
 
     producer.move_focus(scrying::FocusReason::Programmatic)?;
     send_scripted_key_pair(producer, 'a')?;
@@ -831,7 +891,7 @@ pub(crate) fn validate_platform_scripted(
     )?;
 
     println!(
-        "demo-win: scripted: PASS - JS message round-trip plus mouse and CDP-backed keyboard dispatch verified"
+        "demo-win: scripted: PASS - JS message round-trip, trusted mouse move/wheel DOM events, and CDP-backed keyboard input verified"
     );
     Ok(())
 }

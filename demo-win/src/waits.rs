@@ -173,7 +173,7 @@ pub(crate) fn wait_for_accelerator_key(
                     if event.virtual_key_code == virtual_key_code =>
                 {
                     return Ok(event);
-                }
+                },
                 other => last_event = format!("{other:?}"),
             }
         }

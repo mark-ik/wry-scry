@@ -11,6 +11,25 @@ strongest Linux producer in the parity matrix — pre-composition GPU
 extraction with explicit cross-API sync — but it is also the most
 constrained at install time.
 
+## Constraints before installing
+
+- Runtime resize is a no-op on headless WPEWebKit 2.52.5. Choose the final
+  dimensions when constructing `WpeProducer` (1024×768 is the upstream
+  headless default).
+- Touch dispatch through `wpe_view_event` can block indefinitely because the
+  headless display has no `WPEGestureController`/`WPEScreen` state. Do not call
+  it from a live headless producer.
+- Treat one producer per process as the supported lifecycle. A second
+  `WPEDisplayHeadless` has been observed to abort or hang during teardown;
+  process recovery is not wired.
+- WPE has no native child-overlay mode. It renders headlessly to DMABUF, and
+  currently has no process-crash recovery API.
+- The producer uses an ephemeral `WebKitNetworkSession`; persistent browser
+  profile storage/isolation is unavailable. `WpeProducerConfig::data_dir`
+  currently controls downloads, not cookies or other website data.
+- Construction requires a functioning Vulkan/GPU bootstrap and a logged-in
+  Wayland session even though WPE itself creates no visible window.
+
 ## Prerequisites
 
 ### WPEWebKit 2.52.5

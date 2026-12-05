@@ -43,6 +43,15 @@ const DEFAULT_HTML: &str = r#"<!doctype html>
 height:100vh;background:linear-gradient(135deg,#0f172a,#7c3aed);color:#fde68a;
 font:bold 64px system-ui,sans-serif">scrying &middot; wpe &middot; dmabuf</body></html>"#;
 
+const STRESS_HTML: &str = r#"<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;width:100%;height:100%;display:grid;place-items:center;color:white;
+font:32px system-ui;background:hsl(200 65% 30%)}
+</style></head><body>WPE stress <span id="tick">0</span><script>
+let n=0;setInterval(()=>{n++;document.body.style.background=`hsl(${n*31%360} 65% 30%)`;
+document.querySelector('#tick').textContent=n},250);
+setInterval(()=>window.chrome.webview.postMessage('stress:'+n),1000);
+</script></body></html>"#;
+
 const FRAME_ACQUIRE_BUDGET: Duration = Duration::from_secs(10);
 
 fn main() -> ExitCode {
@@ -59,6 +68,7 @@ struct Args {
     url: Option<String>,
     snapshot_test: bool,
     probe_only: bool,
+    stress_test: bool,
     width: u32,
     height: u32,
 }
@@ -70,6 +80,7 @@ impl Args {
             url: None,
             snapshot_test: false,
             probe_only: false,
+            stress_test: false,
             width: 800,
             height: 600,
         };
@@ -92,11 +103,12 @@ impl Args {
                 }
                 "--snapshot-test" => out.snapshot_test = true,
                 "--probe-only" => out.probe_only = true,
+                "--stress-test" => out.stress_test = true,
                 "--help" | "-h" => {
                     println!(
                         "demo-wpe — WPEWebKit / WPEPlatform headless runtime probe for scrying\n\n\
                          USAGE: demo-wpe [--url URL] [--width N] [--height N]\n\
-                                         [--snapshot-test] [--probe-only]\n\n\
+                                         [--snapshot-test] [--probe-only] [--stress-test]\n\n\
                          Default: navigate to an inline HTML page, acquire one DMABUF\n\
                          frame, print plane metadata, close plane fds, exit 0.\n\
                          --probe-only       print WebSurfaceCapabilities + exit 0\n\
@@ -122,6 +134,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     println!("backend: {:?}", caps.backend);
     println!("preferred mode: {:?}", caps.preferred_mode);
     println!("CPU snapshot: {:?}", caps.cpu_snapshot);
+    println!("features: {:#?}", caps.features);
     println!("supported native frames: {:?}", caps.supported_frames);
     println!("reason: {}", caps.reason);
     if args.probe_only {
@@ -141,6 +154,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // 3. Navigate. demo-linux6 uses a 5 s nav timeout — match that.
     let nav_timeout = Duration::from_secs(5);
+    if args.stress_test {
+        producer.navigate_to_string(STRESS_HTML, nav_timeout)?;
+        return run_stress_test(&mut producer);
+    }
     match &args.url {
         Some(url) => {
             println!("navigating to {url}");
@@ -213,6 +230,55 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+fn run_stress_test(producer: &mut WpeProducer) -> Result<(), Box<dyn std::error::Error>> {
+    let mut started_at = None;
+    let mut heartbeat_at = Instant::now();
+    let mut frames = 0u64;
+    let mut messages = 0u64;
+    let mut previous_frames = 0u64;
+    let mut previous_messages = 0u64;
+    let mut previous_generation = None;
+    let mut changed_generations = 0u64;
+    let mut failures = 0u64;
+
+    loop {
+        let frame = acquire_with_pump(producer, FRAME_ACQUIRE_BUDGET)?;
+        let generation = match &frame {
+            WebSurfaceFrame::Native(NativeFrame::DmaBufImage(image)) => image.generation,
+            other => return Err(format!("stress expected DMABUF, got {:?}", other.mode()).into()),
+        };
+        frames = frames.saturating_add(1);
+        if previous_generation.is_some_and(|previous| previous != generation) {
+            changed_generations = changed_generations.saturating_add(1);
+        }
+        previous_generation = Some(generation);
+        drop(frame);
+        while producer.poll_web_message().is_some() {
+            messages = messages.saturating_add(1);
+        }
+
+        let now = Instant::now();
+        let started = *started_at.get_or_insert(now);
+        if now.duration_since(heartbeat_at) >= Duration::from_secs(5) {
+            if frames <= previous_frames || messages <= previous_messages || changed_generations == 0 {
+                failures = failures.saturating_add(1);
+            }
+            println!("SCRY_STRESS frames={frames}");
+            previous_frames = frames;
+            previous_messages = messages;
+            changed_generations = 0;
+            heartbeat_at = now;
+        }
+        if now.duration_since(started) >= Duration::from_secs(600) {
+            if frames > 0 && messages > 0 && failures == 0 {
+                println!("SCRY_STRESS_DONE frames={frames} elapsed_ms={}", now.duration_since(started).as_millis());
+                return Ok(());
+            }
+            return Err(format!("SCRY_STRESS_FAIL frames={frames} messages={messages} failures={failures}").into());
+        }
+    }
 }
 
 /// Block-pump `glib::MainContext::default()` until `acquire_frame`

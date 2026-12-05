@@ -140,9 +140,16 @@ fn gtk_features() -> WebSurfaceFeatureCapabilities {
         pointer_input: CapabilityStatus::Partial(
             "GTK pointer forwarding falls back to JS synthesis when native dispatch is unavailable.",
         ),
+        touch_input: CapabilityStatus::Partial(
+            "Touch pointer dispatch falls back to untrusted JavaScript PointerEvents if native GTK dispatch fails.",
+        ),
         ime: CapabilityStatus::Partial(
             "GTK exposes host keyboard/commit and caret observability, but does not forward native preedit text.",
         ),
+        find_in_page: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
+        pdf_rendering: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
+        profile_isolation: CapabilityStatus::Supported,
+        process_recovery: CapabilityStatus::Supported,
         accessibility: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
         degradation_reasons: vec![
             "GTK CPU snapshots are blocking and must be requested through acquire_frame.",
@@ -162,6 +169,11 @@ mod tests {
         assert!(matches!(caps.features.cookies.same_site, CapabilityStatus::Unsupported(_)));
         assert!(matches!(caps.features.drag_drop, CapabilityStatus::Partial(_)));
         assert!(matches!(caps.features.ime, CapabilityStatus::Partial(_)));
+        assert!(matches!(caps.features.touch_input, CapabilityStatus::Partial(_)));
+        assert!(matches!(caps.features.find_in_page, CapabilityStatus::Unsupported(_)));
+        assert!(matches!(caps.features.pdf_rendering, CapabilityStatus::Unsupported(_)));
+        assert_eq!(caps.features.profile_isolation, CapabilityStatus::Supported);
+        assert_eq!(caps.features.process_recovery, CapabilityStatus::Supported);
         assert!(matches!(caps.features.accessibility, CapabilityStatus::Unsupported(_)));
     }
 }

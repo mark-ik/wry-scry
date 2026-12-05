@@ -1,0 +1,6 @@
+- id: wgpu-rows
+  name: dependency convergence per supported wgpu major
+  entry: house convergence --rows wgpu-28,wgpu-29,wgpu-30
+  language: system
+  files: '(^|/)(Cargo\.toml|rust-toolchain(\.toml)?|duplicates\.toml|deny\.toml|[^/]+\.rs)$'
+  pass_filenames: false
