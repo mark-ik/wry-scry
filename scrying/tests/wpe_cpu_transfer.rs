@@ -35,7 +35,7 @@ mod native_gate {
             return;
         }
 
-        let cpu_frame = match producer.acquire_frame_with_transfer(FrameTransfer::CpuOnly) {
+        let cpu_frame = match next_transfer_frame(&mut producer, FrameTransfer::CpuOnly) {
             Ok(frame) => frame,
             Err(error) => panic!("WPE CpuOnly acquisition failed: {error}"),
         };
@@ -65,12 +65,24 @@ mod native_gate {
         producer
             .navigate_to_string(html, std::time::Duration::from_secs(10))
             .expect("request a fresh WPE frame for the tagged native import");
-        let native = next_native_frame(&mut producer);
-        let mut prefetched = PrefetchedFrameProducer::new(&mut producer, native);
-        let (_native, native_path) = importer
-            .import_from_producer_with_path(&mut prefetched, FrameTransfer::GpuOnly)
-            .expect("GpuOnly should import the native WPE DMABUF");
+        let (_native, native_path) =
+            poll_import_with_path(&importer, &mut producer, FrameTransfer::GpuOnly)
+                .expect("GpuOnly should import the native WPE DMABUF");
         assert_eq!(native_path, scrying::TransferPath::Gpu);
+        let unchanged_static_page =
+            importer.try_import_from_producer_with_path(&mut producer, FrameTransfer::PreferGpu);
+        assert!(
+            matches!(unchanged_static_page, Ok(None)),
+            "a consumed static native publication must not be reclassified as a fresh CPU frame"
+        );
+        let changed_html = "<!doctype html><html><body style='margin:0;background:#ed6237;width:100vw;height:100vh'></body></html>";
+        producer
+            .navigate_to_string(changed_html, std::time::Duration::from_secs(10))
+            .expect("request a fresh WPE frame for the preferred Vulkan path");
+        let (_preferred_native, preferred_native_path) =
+            poll_import_with_path(&importer, &mut producer, FrameTransfer::PreferGpu)
+                .expect("PreferGpu should prefer importable WPE DMABUF on Vulkan");
+        assert_eq!(preferred_native_path, scrying::TransferPath::Gpu);
         let rejected = importer.import_surface_frame(
             WebSurfaceFrame::CpuRgba {
                 size,
@@ -117,11 +129,12 @@ mod native_gate {
         );
 
         let mut pending = CpuOnlyProducer::pending(&capabilities);
-        let pending_result = importer.import_from_producer_with_path(
-            &mut pending,
-            FrameTransfer::PreferGpu,
-        );
-        assert!(matches!(pending_result, Err(scrying::WebSurfaceError::NotReady(_))));
+        let pending_result =
+            importer.import_from_producer_with_path(&mut pending, FrameTransfer::PreferGpu);
+        assert!(matches!(
+            pending_result,
+            Err(scrying::WebSurfaceError::NotReady(_))
+        ));
         assert_eq!(pending.requests, vec![FrameTransfer::PreferGpu]);
 
         producer
@@ -142,13 +155,11 @@ mod native_gate {
                 .navigate_to_string(html, std::time::Duration::from_secs(10))
                 .expect("request a fresh WPE frame for forced host-backend mismatch");
             let gl_importer = WgpuTextureImporter::new(gl_host);
-            let native = next_native_frame(&mut producer);
-            let mut prefetched = PrefetchedFrameProducer::new(&mut producer, native);
-            let (fallback, path) = gl_importer
-                .import_from_producer_with_path(&mut prefetched, FrameTransfer::PreferGpu)
-                .expect(
-                    "PreferGpu should use WPE CPU pixels after Vulkan import is rejected on GL",
-                );
+            let (fallback, path) =
+                poll_import_with_path(&gl_importer, &mut producer, FrameTransfer::PreferGpu)
+                    .expect(
+                        "PreferGpu should use WPE CPU pixels after Vulkan import is rejected on GL",
+                    );
             assert_eq!(path, scrying::TransferPath::Cpu);
             assert_eq!(fallback.format, wgpu::TextureFormat::Rgba8Unorm);
             assert!(fallback.size.width > 0 && fallback.size.height > 0);
@@ -236,9 +247,7 @@ mod native_gate {
         let mut started = None;
         let mut last_heartbeat = std::time::Instant::now();
         loop {
-            let imported = match importer
-                .import_from_producer(producer, FrameTransfer::PreferGpu)
-            {
+            let imported = match importer.import_from_producer(producer, FrameTransfer::PreferGpu) {
                 Ok(imported) => imported,
                 Err(scrying::WebSurfaceError::NotReady(_)) => continue,
                 Err(error) => panic!("WPE PreferGpu fallback failed on GL: {error}"),
@@ -252,7 +261,10 @@ mod native_gate {
                 last_heartbeat = now;
             }
             if began.elapsed() >= std::time::Duration::from_secs(600) {
-                println!("SCRY_STRESS_DONE frames={frames} elapsed_ms={}", began.elapsed().as_millis());
+                println!(
+                    "SCRY_STRESS_DONE frames={frames} elapsed_ms={}",
+                    began.elapsed().as_millis()
+                );
                 return;
             }
         }
@@ -265,49 +277,47 @@ mod native_gate {
         gpu_pending: bool,
     }
 
-    struct PrefetchedFrameProducer<'a> {
-        inner: &'a mut WpeProducer,
-        frame: Option<WebSurfaceFrame>,
-    }
-
-    impl<'a> PrefetchedFrameProducer<'a> {
-        fn new(inner: &'a mut WpeProducer, frame: WebSurfaceFrame) -> Self {
-            Self { inner, frame: Some(frame) }
-        }
-    }
-
-    impl WebSurfaceProducer for PrefetchedFrameProducer<'_> {
-        fn capabilities(&self) -> scrying::WebSurfaceCapabilities {
-            self.inner.capabilities()
-        }
-
-        fn acquire_frame(&mut self) -> Result<WebSurfaceFrame, scrying::WebSurfaceError> {
-            self.acquire_frame_with_transfer(FrameTransfer::PreferGpu)
-        }
-
-        fn acquire_frame_with_transfer(
-            &mut self,
-            transfer: FrameTransfer,
-        ) -> Result<WebSurfaceFrame, scrying::WebSurfaceError> {
-            if transfer != FrameTransfer::CpuOnly {
-                if let Some(frame) = self.frame.take() {
-                    return Ok(frame);
-                }
-            }
-            self.inner.acquire_frame_with_transfer(transfer)
-        }
-    }
-
     fn next_native_frame(producer: &mut WpeProducer) -> WebSurfaceFrame {
-        let context = glib::MainContext::default();
+        next_transfer_frame(producer, FrameTransfer::GpuOnly).expect("WPE GPU frame")
+    }
+
+    fn next_transfer_frame(
+        producer: &mut dyn WebSurfaceProducer,
+        transfer: FrameTransfer,
+    ) -> Result<WebSurfaceFrame, scrying::WebSurfaceError> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
-            if let Some(frame) = producer.try_acquire_frame().expect("poll WPE frame") {
-                return frame;
+            match producer.try_acquire_frame_with_transfer(transfer)? {
+                Some(frame) => return Ok(frame),
+                None => {},
             }
-            assert!(std::time::Instant::now() < deadline, "WPE native frame timed out");
-            let _ = context.iteration(false);
+            if std::time::Instant::now() >= deadline {
+                return Err(scrying::WebSurfaceError::NotReady(
+                    "WPE transfer poll timed out",
+                ));
+            }
             std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    fn poll_import_with_path(
+        importer: &WgpuTextureImporter,
+        producer: &mut dyn WebSurfaceProducer,
+        transfer: FrameTransfer,
+    ) -> Result<(scrying::ImportedTexture, scrying::TransferPath), scrying::WebSurfaceError> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match importer.try_import_from_producer_with_path(producer, transfer)? {
+                Some(result) => return Ok(result),
+                None if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                },
+                None => {
+                    return Err(scrying::WebSurfaceError::NotReady(
+                        "WPE import poll timed out",
+                    ));
+                },
+            }
         }
     }
 
@@ -322,7 +332,10 @@ mod native_gate {
         }
 
         fn pending(capabilities: &scrying::WebSurfaceCapabilities) -> Self {
-            Self { gpu_pending: true, ..Self::new(capabilities) }
+            Self {
+                gpu_pending: true,
+                ..Self::new(capabilities)
+            }
         }
 
         fn cpu_frame(&mut self) -> WebSurfaceFrame {
@@ -350,12 +363,16 @@ mod native_gate {
         ) -> Result<WebSurfaceFrame, scrying::WebSurfaceError> {
             self.requests.push(transfer);
             match transfer {
-                FrameTransfer::PreferGpu if self.gpu_pending => Err(scrying::WebSurfaceError::NotReady("native frame pending")),
-                FrameTransfer::PreferGpu | FrameTransfer::GpuOnly => Err(scrying::WebSurfaceError::UnsupportedTransfer {
-                    requested: transfer,
-                    backend: "CPU-only test producer",
-                    reason: "native GPU frames are unavailable".into(),
-                }),
+                FrameTransfer::PreferGpu if self.gpu_pending => {
+                    Err(scrying::WebSurfaceError::NotReady("native frame pending"))
+                },
+                FrameTransfer::PreferGpu | FrameTransfer::GpuOnly => {
+                    Err(scrying::WebSurfaceError::UnsupportedTransfer {
+                        requested: transfer,
+                        backend: "CPU-only test producer",
+                        reason: "native GPU frames are unavailable".into(),
+                    })
+                },
                 FrameTransfer::CpuOnly => Ok(self.cpu_frame()),
             }
         }

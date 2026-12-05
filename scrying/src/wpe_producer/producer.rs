@@ -75,6 +75,8 @@ pub struct WpeProducer {
     pub(super) pending_cpu_error: Arc<Mutex<Option<String>>>,
     pub(super) cpu_requested: Arc<AtomicBool>,
     #[cfg(feature = "wpe")]
+    pub(super) last_preferred_cpu_generation: u64,
+    #[cfg(feature = "wpe")]
     pub(super) pending_wpe_buffer: Arc<Mutex<Option<PendingWpeBuffer>>>,
     #[cfg_attr(not(feature = "wpe"), allow(dead_code))]
     pub(super) frame_timeout: std::time::Duration,
@@ -131,6 +133,8 @@ pub(super) struct PendingWpeBuffer {
     pub buffer: glib::Object,
     pub is_dmabuf: bool,
     pub is_shm: bool,
+    pub generation: u64,
+    pub has_native_frame: bool,
 }
 
 /// The single-slot frame channel a producer's render callback writes into.
@@ -278,6 +282,7 @@ impl WpeProducer {
             pending_cpu_frame: Arc::new(Mutex::new(None)),
             pending_cpu_error: Arc::new(Mutex::new(None)),
             cpu_requested: Arc::new(AtomicBool::new(false)),
+            last_preferred_cpu_generation: 0,
             pending_wpe_buffer: Arc::new(Mutex::new(None)),
             frame_timeout: config.frame_timeout,
             generation: Arc::new(AtomicU64::new(0)),
@@ -612,26 +617,79 @@ impl WebSurfaceProducer for WpeProducer {
         &mut self,
         transfer: crate::FrameTransfer,
     ) -> Result<Option<WebSurfaceFrame>, WebSurfaceError> {
-        match transfer {
-            crate::FrameTransfer::GpuOnly => WpeProducer::try_acquire_frame(self),
-            crate::FrameTransfer::CpuOnly => {
-                if let Some(frame) = self.take_cpu_frame()? {
+        #[cfg(feature = "wpe")]
+        {
+            match transfer {
+                crate::FrameTransfer::GpuOnly => {
                     self.cpu_requested.store(false, Ordering::Release);
-                    return Ok(Some(frame));
-                }
-                self.cpu_requested.store(true, Ordering::Release);
-                Ok(None)
-            },
-            crate::FrameTransfer::PreferGpu => {
-                if let Some(frame) = WpeProducer::try_acquire_frame(self)? {
-                    return Ok(Some(frame));
-                }
-                if let Some(frame) = self.take_cpu_frame()? {
+                    let _ = self.handles.main_context.iteration(false);
+                    WpeProducer::try_acquire_frame(self)
+                },
+                crate::FrameTransfer::CpuOnly => match self.take_cpu_frame() {
+                    Ok(Some(frame)) => {
+                        self.cpu_requested.store(false, Ordering::Release);
+                        Ok(Some(frame))
+                    },
+                    Ok(None) => {
+                        self.cpu_requested.store(true, Ordering::Release);
+                        let _ = self.handles.main_context.iteration(false);
+                        match self.take_cpu_frame() {
+                            Ok(Some(frame)) => {
+                                self.cpu_requested.store(false, Ordering::Release);
+                                Ok(Some(frame))
+                            },
+                            Ok(None) => Ok(None),
+                            Err(error) => {
+                                self.cpu_requested.store(false, Ordering::Release);
+                                Err(error)
+                            },
+                        }
+                    },
+                    Err(error) => {
+                        self.cpu_requested.store(false, Ordering::Release);
+                        Err(error)
+                    },
+                },
+                crate::FrameTransfer::PreferGpu => {
                     self.cpu_requested.store(false, Ordering::Release);
-                    return Ok(Some(frame));
-                }
-                Ok(None)
-            },
+                    let _ = self.handles.main_context.iteration(false);
+                    if let Some(frame) = WpeProducer::try_acquire_frame(self)? {
+                        return Ok(Some(frame));
+                    }
+                    let retained = self
+                        .pending_wpe_buffer
+                        .lock()
+                        .map_err(|_| {
+                            WebSurfaceError::Platform(
+                                "WPE retained-buffer mutex was poisoned".into(),
+                            )
+                        })?
+                        .as_ref()
+                        .map(|buffer| (buffer.generation, buffer.has_native_frame));
+                    let Some((generation, has_native_frame)) = retained else {
+                        return Ok(None);
+                    };
+                    if has_native_frame || generation <= self.last_preferred_cpu_generation {
+                        return Ok(None);
+                    }
+                    match self.take_cpu_frame() {
+                        Ok(Some(frame)) => {
+                            self.last_preferred_cpu_generation = generation;
+                            Ok(Some(frame))
+                        },
+                        Ok(None) => Ok(None),
+                        Err(error) => Err(error),
+                    }
+                },
+            }
+        }
+        #[cfg(not(feature = "wpe"))]
+        {
+            Err(WebSurfaceError::UnsupportedTransfer {
+                requested: transfer,
+                backend: "WPE",
+                reason: "the `wpe` feature is disabled".into(),
+            })
         }
     }
 
@@ -1043,6 +1101,11 @@ mod fd_tests {
         let _fd_lock = crate::lock_fd_table();
         let sink = FrameSink {
             pending: Arc::new(Mutex::new(None)),
+            pending_cpu: Arc::new(Mutex::new(None)),
+            pending_cpu_error: Arc::new(Mutex::new(None)),
+            cpu_requested: Arc::new(AtomicBool::new(false)),
+            #[cfg(feature = "wpe")]
+            pending_wpe_buffer: Arc::new(Mutex::new(None)),
             generation: Arc::new(AtomicU64::new(0)),
         };
         let stale_fd = pipe_fd();
@@ -1057,10 +1120,8 @@ mod fd_tests {
     }
 
     // Gated to the non-wpe build so this test exercises Drop without
-    // standing up a real WPE display (which would (a) violate the
-    // one-WPE-per-process constraint documented in headless.rs and (b)
-    // collide with the smoke test in --features wpe runs). The Drop
-    // logic itself is feature-independent.
+    // initializing WebKit/GPU runtime state. The Drop logic itself is
+    // feature-independent; native WPE coverage lives in a separate target.
     #[cfg(not(feature = "wpe"))]
     #[test]
     fn dropping_producer_closes_unconsumed_fd() {

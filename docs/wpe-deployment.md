@@ -13,17 +13,20 @@ constrained at install time.
 
 ## Constraints before installing
 
-- `WPEToplevelHeadless::resize` is implemented upstream in WPEWebKit 2.52.5 and
-  2.54.0. This lane previously observed output remaining at 1024×768 after a
-  resize request, but the reason is not established. A native check of the
-  returned view/toplevel extents is pending; choose the intended initial size
-  when constructing `WpeProducer` until that result is recorded.
+- Scry's WPE producer returns `Unsupported("the WPE 2.52 headless backend has
+  a fixed render-target size")` for runtime resize. A native fresh-page probe
+  after requesting 320×240 still received a 1024×768 DMABUF. Upstream
+  `WPEToplevelHeadless::resize` is implemented in WPEWebKit 2.52.5 and 2.54.0;
+  the refusal is Scry's current fixed-target limit, not a missing upstream
+  vfunc. Choose the intended initial size when constructing `WpeProducer`.
 - Touch dispatch through `wpe_view_event` can block indefinitely because the
   headless display has no `WPEGestureController`/`WPEScreen` state. Do not call
   it from a live headless producer.
-- Treat one producer per process as the supported lifecycle. A second
-  `WPEDisplayHeadless` has been observed to abort or hang during teardown;
-  process recovery is not wired.
+- A native probe constructed two `WpeProducer`s in one process; each
+  independently navigated to its own data page, emitted its own navigation
+  events, and returned a DMABUF frame. Pixels were not compared. Repeated
+  construct/drop cycles and more than two concurrent producers are unqualified.
+  Process recovery is not wired.
 - WPE has no native child-overlay mode. It renders headlessly to DMABUF, and
   currently has no process-crash recovery API.
 - The producer uses an ephemeral `WebKitNetworkSession`; persistent browser
@@ -166,23 +169,20 @@ multiple threads is unsupported and will deadlock or abort.
 If you need a producer accessible to a multithreaded host, run it on
 its own dedicated thread and message-pass to it.
 
-### One WPE display per process
+### Multi-producer isolation qualification
 
 Constructing a headless `WPEDisplay` + `WebKitWebView` initializes
-process-global WebKit state. The headless module documents the
-observed failure modes:
+process-global WebKit state. Older runs had observed failures when creating
+multiple displays. The 2026-12-05 native probe constructed two
+`WpeProducer`s in one process, navigated each to a distinct data page, observed
+separate Starting/SourceChanged/Completed event sequences, and received a
+1024×768 DMABUF from each. It exited cleanly. Pixel comparison, repeated
+construct/drop cycles, and more than two concurrent producers were not tested.
 
-> Standing up a headless `WPEDisplay` + `WebKitWebView` initializes
-> process-global WebKit state. Constructing a second producer in the
-> same process — sequentially or in parallel — has been observed to
-> SIGABRT (in parallel) or hang in WebKit teardown between displays
-> (sequential, even under `--test-threads=1`).
-
-Production callers must therefore either:
-
-- Hold exactly one `WpeProducer` per process for that process's
-  lifetime, sharing it across all consumers in-process, or
-- Spawn a fresh subprocess for each `WpeProducer` instance.
+Two-producer navigation and frame production are qualified for this runtime;
+do not generalize that result to repeated lifecycles or larger producer counts.
+Existing integration tests remain separate processes to keep their WebKit
+state and teardown isolated.
 
 The integration tests use `#[ignore]` + manual invocation for the
 same reason; each integration target (`tests/*.rs`) is its own
@@ -243,20 +243,19 @@ The producer is built on `wpe_display_headless_new()`, which is WPE's
 offscreen path. Several features behave differently here than they
 would on a hosted display.
 
-### Toplevel resize is a no-op
+### Runtime resize is unsupported by the Scry producer
 
-WPE 2.52.5's `WPEToplevelHeadless` class has an unimplemented `resize`
-vfunc. `wpe_toplevel_resize` returns `TRUE` (suggesting success), but
-the underlying dimensions stay at the construction-time defaults
-(1024×768). `WpeProducer::resize` calls `wpe_view_resized` after the
-toplevel resize to trigger a `buffer-rendered` repaint, but the
-repaint stays at the original size.
+The public WPE `resize(320×240)` call returns
+`Unsupported("the WPE 2.52 headless backend has a fixed render-target size")`.
+A subsequent fresh-page acquire still returned a 1024×768 DMABUF. This is a
+tested negative for Scry's producer API. Upstream `WPEToplevelHeadless::resize`
+does exist in WPEWebKit 2.52.5 and 2.54.0; Scry currently fixes its render
+target at construction rather than using that vfunc.
 
-**Workaround:** pick the final size at `WpeProducer::new` (via
-`WpeProducerConfig::new(size, data_dir)`) and do not resize at
-runtime. The call shape exists on the producer for compatibility with
-the WebKitGTK / WebKit6 producers (where it works correctly); it is
-dormant on the headless path.
+**Workaround:** choose the final size in `WpeProducerConfig::new(size,
+data_dir)`. This differs from WebKitGTK 4.1 and 6.0, whose `resize` calls
+return `Ok(())` but whose newly acquired snapshots remained at 480×320 after
+a request for 320×240.
 
 ### Touch input hangs
 
@@ -422,8 +421,9 @@ inspect any `NavigationEvent::LoadFailed` payloads. If a real URL is
 needed, ensure DNS + outbound HTTPS work from inside whatever sandbox
 you are running under.
 
-### Many parallel runs SIGABRT
+### Many concurrent WPE runs
 
-You are constructing multiple `WpeProducer`s in the same process.
-That's unsupported (see "One WPE display per process" above). Use a
-fresh subprocess per producer instance.
+The two-producer probe passed construction, independent navigation events, and
+frame output. Repeated construct/drop cycles and counts above two remain
+unqualified; use a dedicated process-lifetime test before relying on those
+cases.

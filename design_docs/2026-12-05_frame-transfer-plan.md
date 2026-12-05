@@ -49,10 +49,13 @@ PreferGpu fallback so callers do not have to orchestrate retries.
 - GTK 4.1 and GTK 6 CPU-only use a one-at-a-time asynchronous RGBA snapshot
   request/poll path; resize-stale completions are discarded. GPU-only is typed
   unsupported while no native GPU frame is available.
-- WPE CPU-only uses the WPEPlatform buffer-to-pixels API if supported by the
-  active DMABUF/SHM buffer implementation and native runtime; otherwise it
-  returns a typed unsupported-transfer result. GPU-only continues to use the
-  native DMABUF path.
+- WPE CPU-only copies the retained current WPE buffer before requesting another
+  capture; if none is retained, it arms the CPU callback before one bounded
+  GLib MainContext iteration. GPU-only pumps once with CPU capture disabled.
+  PreferGpu polls native DMABUF first, then returns CPU pixels only for an
+  unseen SHM/no-native publication or after the importer explicitly requests
+  CpuOnly fallback. It returns None for an unchanged native publication whose
+  DMABUF was already consumed.
 
 ### Verification
 
@@ -138,3 +141,17 @@ PreferGpu fallback so callers do not have to orchestrate retries.
   WebView2/WGC + RTX 4060/DX12. Windows 600-second stress completed 3,272
   frames in 600,017 ms; minute-two to final-minute private bytes rose about
   3.06 MiB and RSS about 8.61 MiB, with handles decreasing by 60.
+- 2026-12-05: Final-source WPE `try_import_from_producer_with_path` gates passed
+  directly on T-PC: CpuOnly polling/host upload, GpuOnly→Gpu on Vulkan,
+  same-static-page PreferGpu→None after consuming its native publication,
+  changed-page PreferGpu→Gpu on Vulkan, and forced GL import mismatch
+  PreferGpu→Cpu from the retained WPE buffer. Default Linux library tests
+  passed 18/18; WPE-feature tests passed 58 with one ignored runtime smoke.
+- 2026-12-05: Cue's WPE nonblocking CPU-only consumer probe reported 51 fresh
+  frames with 50 gradient/marker checks. The receipt used an earlier WPE source
+  revision; a rerun against the exact final producer hash is pending.
+- 2026-12-05: The native WPE multi-instance probe navigated two producers to
+  distinct pages, observed separate navigation events, and received a DMABUF
+  from each. It did not compare pixels; repeated construct/drop and counts
+  above two remain unverified. Current parity docs no longer claim a singleton
+  restriction.

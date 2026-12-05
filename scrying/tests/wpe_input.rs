@@ -7,8 +7,8 @@
 //! Phase 4c.4 input-forwarding integration smoke.
 //!
 //! Independent integration binary (separate process from the unit-test
-//! smoke and the wpe_to_vulkan_roundtrip smoke) so it has its own
-//! WebKit init, honoring the one-WPE-per-process discipline.
+//! smoke and the wpe_to_vulkan_roundtrip smoke) so it owns its WebKit and
+//! headless-display lifecycle.
 //!
 //! Constructs a WpeProducer, navigates to a page with an `<input>` and
 //! page-side event listeners, dispatches a sequence of keyboard / pointer /

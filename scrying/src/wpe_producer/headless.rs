@@ -14,16 +14,15 @@
 //! WebKit does not auto-create a persistent on-disk `WebsiteDataStore` whose
 //! destructor asserts during process teardown (`atexit`).
 //!
-//! ## Runtime tests: one per process
+//! ## Runtime test isolation
 //!
 //! Standing up a headless `WPEDisplay` + `WebKitWebView` initializes
-//! process-global WebKit state. Constructing a second producer in the same
-//! process — sequentially or in parallel — has been observed to SIGABRT (in
-//! parallel) or hang in WebKit teardown between displays (sequential, even
-//! under `--test-threads=1`). So this module exposes a single `#[ignore]`d
-//! runtime test; if more end-to-end coverage is needed, add it to a separate
-//! `tests/` integration target (each `tests/*.rs` is its own binary, so its
-//! WebKit state is independent of this one).
+//! process-global WebKit state. A 2026-12-05 native probe constructed two
+//! producers in one process, independently navigated them, and received a
+//! DMABUF frame from each. Pixel equality, repeated construct/drop behavior,
+//! and more than two concurrent producers remain unqualified. Keep runtime
+//! cases in separate `tests/` integration targets so their WebKit state and
+//! teardown stay isolated.
 
 use std::collections::HashMap;
 use std::os::fd::{FromRawFd, OwnedFd};
@@ -344,6 +343,10 @@ pub(super) fn connect_buffer_rendered(view_obj: &glib::Object, sink: super::prod
             } else {
                 None
             };
+            let generation = sink
+                .generation
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                + 1;
             let mut retained = match sink.pending_wpe_buffer.lock() {
                 Ok(slot) => slot,
                 Err(poisoned) => poisoned.into_inner(),
@@ -352,15 +355,13 @@ pub(super) fn connect_buffer_rendered(view_obj: &glib::Object, sink: super::prod
                 buffer: buffer.clone(),
                 is_dmabuf,
                 is_shm,
+                generation,
+                has_native_frame: image.is_some(),
             });
             drop(retained);
 
             if let Some(mut image) = image {
-                image.set_generation(
-                    sink.generation
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                        + 1,
-                );
+                image.set_generation(generation);
                 sink.submit(image);
             }
         }),
@@ -518,8 +519,8 @@ mod tests {
     /// `DmaBufImage`, then verify that the fixed-size headless backend rejects
     /// resize rather than reporting a size it did not apply.
     ///
-    /// The one-WPE-per-process constraint (see module doc) means this MUST
-    /// remain the only ignored runtime test in this binary.
+    /// Keep this WPE runtime case isolated until repeated construct/drop and
+    /// cross-view behavior have dedicated coverage (see module doc).
     #[test]
     #[ignore = "needs a headless WPE display (GPU + Wayland); run manually"]
     fn navigate_resize_and_render() {

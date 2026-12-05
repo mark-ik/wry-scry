@@ -8,13 +8,16 @@ the app's macOS **Screen Recording** permission and an explicit successful
 `start_capture` call. One-shot CPU snapshots do not require that permission.
 
 **Linux WPE:** the producer is headless and requires WPEWebKit development
-libraries plus a Vulkan-capable GPU bootstrap in a Wayland session. The
-headless backend implements a resize vfunc, though this lane has observed
-fixed-size output on its installed deployment; choose the final size at
-construction until returned extents are qualified. Touch dispatch can block,
-persistent browser profiles are unavailable, only one WPE producer is
-supported per process, and WPE has no native child-overlay or web-process
-recovery path. See the [WPE deployment
+libraries plus a Vulkan-capable GPU bootstrap in a Wayland session. Scry
+returns `Unsupported` for runtime resize; a fresh page remains 1024×768 after
+a request for 320×240. Upstream WPE implements the headless resize vfunc, so
+this is the producer's fixed-render-target limit, not an absent upstream vfunc.
+Set the intended dimensions at construction. Touch dispatch can block and
+persistent browser profiles are unavailable. Two producers were constructed in
+one process and independently navigated; each returned its own DMABUF frame,
+but pixels were not compared. Repeated lifecycle behavior and more than two
+concurrent producers remain unverified. WPE has no native child-overlay or
+web-process recovery path. See the [WPE deployment
 constraints](../docs/wpe-deployment.md#constraints-before-installing) before
 setup.
 

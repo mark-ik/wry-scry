@@ -64,10 +64,11 @@ the subsequent ownership closure are recorded in the progress log below.
   a `gtk4::GestureClick` / `GdkSurface` event-queue path. See parity-matrix
   `[^wk6-input-js-only]`. Highest real-site-compat leverage.
 - **Process-crash recovery.** Neither webkit6 nor WPE wires a
-  `web-process-terminated` recovery handler, and WPE couples one `WebKitWebView`
-  to one process-global headless display (a second producer SIGABRTs/hangs). Add a
-  recovery handler and document/enforce the one-producer-per-process (or
-  subprocess-per-producer) model. See `[^wpe-process]`, `[^wk6-process]`.
+  `web-process-terminated` recovery handler. A WPE probe constructed two
+  producers, navigated distinct pages, observed separate navigation events,
+  and received a DMABUF frame from each. Pixel equality, repeated lifecycle,
+  and counts above two remain open. Add recovery handling and qualify the
+  remaining multi-instance contract. See `[^wpe-process]`, `[^wk6-process]`.
 - **IME completion and host integration.** WebView2 already reports editable
   focus/change/blur and caret state, and its host-owned winit/CDP IME bridge has
   a retained smoke receipt. Full Windows TSF parity and multi-pane IME remain

@@ -12,11 +12,16 @@ are opt-in and require the app to have the macOS **Screen Recording** privacy
 permission. A one-shot CPU snapshot does not require that permission.
 
 **WPE:** the Linux WPE producer is headless and requires WPEWebKit development
-libraries plus a working GPU/Wayland bootstrap session. Its headless resize is
-a no-op (choose dimensions at construction), touch dispatch blocks, persistent
-browser profiles are unavailable (its NetworkSession is ephemeral), and one
-producer per process is the safe lifetime boundary. Read the [WPE deployment
-limits](docs/wpe-deployment.md#constraints-before-installing) before setup.
+libraries plus a working GPU/Wayland bootstrap session. Scry returns typed
+`Unsupported` for runtime resize and a fresh page remains 1024×768 after a
+320×240 request; upstream WPE has a resize vfunc, but Scry fixes the target at
+construction. Touch dispatch blocks, persistent browser profiles are
+unavailable (its NetworkSession is ephemeral). A native probe constructed two
+producers in one process; a native probe navigated both independently and each
+returned its own DMABUF frame, without pixel comparison. Repeated lifecycle
+behavior and more than two concurrent producers remain unverified. Read the
+[WPE deployment limits](docs/wpe-deployment.md#constraints-before-installing)
+before setup.
 
 Extracted from
 [`wgpu-graft`](https://github.com/merely-made/wgpu-graft) on 2026-05-05.

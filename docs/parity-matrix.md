@@ -9,7 +9,8 @@ Legend:
 - ✔ — producer exposes the operation and reports it supported; runtime
   exercise is noted separately where a headed/platform gate exists.
 - ⚠ — implemented but with a documented caveat (see footnotes).
-- ✘ — not implemented / structurally unavailable on this backend.
+- ✘ — the requested user-visible operation is unavailable or fails on this
+  backend, including an operation that returns success but has no effect.
 - `✘` — no supported host-facing operation; the producer reports it
   unsupported through `WebSurfaceFeatureCapabilities`.
 
@@ -31,7 +32,7 @@ listed in their mode descriptions.
 | --- | --- | --- | --- | --- | --- |
 | Frame transport | Shared D3D11 texture via WGC (`ImportedTexture`) [^win-frame] | CPU snapshot + ScreenCaptureKit → `IOSurface`/`MTLTexture` (`ImportedTexture`) [^mac-frame] | CPU snapshot (`CpuRgba`) via `webkit_web_view_get_snapshot` | CPU snapshot (`CpuRgba`) via `GtkWidgetPaintable` → `GskRenderer::render_texture` → `GdkTextureDownloader`, with legacy `webkit_web_view_get_snapshot` fallback; GPU import ⚠ [^wk6-dmabuf] | DMABUF fds + optional `VkSemaphore` opaque fd (`DmaBufImage`) [^wpe-dcc] |
 | Navigation (load HTML, load URL, wait_for_load) | ✔ | ✔ | ✔ | ✔ | ✔ |
-| Resize at runtime | ✔ | ✔ | ✔ | ✔ | ⚠ [^wpe-resize] |
+| Resize at runtime | ✔ | ✔ | ✘ [^gtk-resize] | ✘ [^gtk-resize] | ✘ [^wpe-resize] |
 | Keyboard input dispatch | ✔ [^win-native-input] | ✔ | ✔ [^gtk-input] | ⚠ [^wk6-input-js-only] | ⚠ [^wpe-key-input] |
 | Mouse input dispatch | ✔ [^win-native-input] | ✔ | ✔ [^gtk-input] | ⚠ [^wk6-input-js-only] | ✔ |
 | Pointer input dispatch (pen/stylus) | ✔ | ✔ | ✔ | ⚠ [^wk6-input-js-only] | ✔ |
@@ -39,15 +40,15 @@ listed in their mode descriptions.
 | Scroll input dispatch | ✔ | ✔ | ✔ | ⚠ [^wk6-input-js-only] | ✔ |
 | Cookie get/set/delete | ✔ | ✔ | ✔ | ✔ | ✔ |
 | Custom URL scheme handlers | ✔ | ✔ | ✔ | ✔ | ✔ [^wpe-scheme-coverage] |
-| Cursor-shape reporting | ✔ | ✔ | ✔ | ✔ [^wk6-cursor-coverage] | ✔ [^wpe-cursor-coverage] |
-| IME observability (focus/change/blur) | ⚠ [^win-ime] | ✔ | ⚠ | ⚠ [^wk6-ime-coverage] | ✔ |
+| Cursor-shape reporting | ✔ | ✔ | ✔ | ✘ [^wk6-cursor-coverage] | ✔ [^wpe-cursor-coverage] |
+| IME observability (focus/change/blur) | ⚠ [^win-ime] | ✔ | ⚠ | ⚠ [^wk6-ime-coverage] | ✔ [^wpe-ime-coverage] |
 | Script-message bridge (host ↔ page postMessage) | ✔ | ✔ | ✔ | ✔ | ✔ |
-| Download lifecycle observability | ✔ | ✔ | ✔ | ✔ | ✔ |
+| Download lifecycle observability | ✔ | ✔ | ✔ | ✔ | ✔ [^wpe-download] |
 | Drag/drop | ✔ [^win-drag] | ✘ [^mac-drag] | ✔ [^gtk-drag] | ⚠ [^wk6-drag] | ✘ [^wpe-drag] |
 | Find-in-page | ✔ | ✔ | ✘ [^gtk-find-pdf] | ✘ [^wk6-find] | ✘ |
 | PDF rendering | ✔ | ✔ | ✘ [^gtk-find-pdf] | ✘ [^wk6-pdf] | ✘ |
 | Persistent profile isolation | ✔ | ✔ | ✔ [^gtk-profile] | ✔ [^wk6-profile] | ✘ [^wpe-profile] |
-| Process-isolation/recovery | ✔ | ✔ | ✔ | ✘ [^wk6-process] | ✘ [^wpe-process] |
+| Process-isolation/recovery | ✔ | ✔ | ✔ [^gtk-process] | ✘ [^wk6-process] | ✘ [^wpe-process] |
 
 [^win-frame]: WebView2 composition-controller → WinComp visual →
 `Windows.Graphics.Capture::CreateFromVisual` → `Bgra8Unorm` D3D11
@@ -73,12 +74,27 @@ acquire and registers the established `RESOURCE` state at the wgpu HAL
 boundary. See the full command and receipt in
 [`docs/wpe-deployment.md#wgpu-vulkan-pixel-correctness-receipt`](wpe-deployment.md#wgpu-vulkan-pixel-correctness-receipt).
 
-[^wpe-resize]: Upstream WPEWebKit 2.52.5 and 2.54.0 implement the headless
-`WPEToplevelHeadless::resize` vfunc. This lane previously observed dimensions
-remaining at the construction-time 1024×768 size, but that observation does
-not establish that the vfunc is absent or that every requested extent is
-ignored. A native returned-extents check is pending; until it lands, select the
-intended initial size in `WpeProducer::new`.
+[^gtk-resize]: On T-PC, each GTK backend accepted `resize(320×240)` with
+`Ok(())`, then returned a fresh CpuRgba frame at the original 480×320 after a
+new data-URI page had painted. The positive navigation/title controls passed.
+This is a tested no for effective dimension-changing resize.
+
+[^wpe-resize]: The WPE producer returned typed `Unsupported` for runtime
+resize; after requesting 320×240, a fresh-page DMABUF remained 1024×768. This
+is a tested no for Scry's public WPE producer. Upstream WPEWebKit 2.52.5 and
+2.54.0 do implement `WPEToplevelHeadless::resize`; Scry currently holds a fixed
+render-target size instead of invoking that vfunc.
+
+[^wpe-download]: On T-PC, `download_url` against a loopback HTTP server emitted
+DownloadStarted, DownloadProgress (28 bytes), and DownloadFinished with no
+error; the written file matched the expected payload. Auth challenges and
+cancel/resume behavior were not part of this check.
+
+[^gtk-process]: The GTK 4.1 recovery gate killed only the probe-owned
+`WebKitWebProcess`, observed `ContentProcessTerminated`, and then completed a
+fresh `navigate_to_string` call. Reload returned Ok but did not emit the
+expected completion event on its own. See
+`Code/testing/wgpu-scry/linux-parity/gtk41-recovery-native.log`.
 
 [^wpe-touch]: Touch dispatch through `wpe_view_event` blocks indefinitely on
 headless WPE because its gesture-controller/screen state is absent. The
@@ -97,10 +113,12 @@ handler-served page's `chrome.webview.postMessage` receipt. The complete gate
 also passes native input, script-message, cookie, and frame-liveness checks.
 See [4c.5.c in the Phase 4 strategy doc](../design_docs/2026-05-15_phase4_strategy.md#L494-L517).
 
-[^wpe-cursor-coverage]: `mouse-target-changed` → `CursorShape`
-translation ships and is unit-tested; end-to-end runtime coverage
-requires a real DOM hover, deferred until a non-headless WPE producer
-exists.
+[^wpe-cursor-coverage]: On the native WPE input probe, a page-side pointer
+move reached the target and `poll_cursor_shape()` returned `Pointer`.
+
+[^wpe-ime-coverage]: The WPE input probe observed trusted native keydown/up
+and `TextInputFocused` metadata, but no composition or input event. This
+qualifies key delivery and focus observability, not IME preedit.
 
 [^wpe-drag]: Marked structurally unsupported in the producer, matching
 the macOS WKWebView precedent. The producer trait keeps
@@ -110,12 +128,12 @@ guardrail comment in
 [`scrying/src/wpe_producer/producer.rs`](../scrying/src/wpe_producer/producer.rs)
 and [4c.4.2 in the strategy doc](../design_docs/2026-05-15_phase4_strategy.md).
 
-[^wpe-process]: WPE's process model couples one `WebKitWebView` to one
-process-global headless `WPEDisplay`; constructing a second producer in one
-process has been observed to abort or hang in teardown. There is no
-`web-process-terminated` recovery handler; the capability response reports
-recovery unsupported. See
-[`docs/wpe-deployment.md#one-wpe-display-per-process`](wpe-deployment.md#one-wpe-display-per-process).
+[^wpe-process]: There is no `web-process-terminated` recovery handler; the
+capability response reports recovery unsupported. A native probe constructed
+two producers, navigated to distinct data pages, observed separate navigation
+events, and received one DMABUF from each. It did not compare pixels or test
+repeated lifecycle behavior; see
+[`docs/wpe-deployment.md#multi-producer-lifecycle-qualification`](wpe-deployment.md#multi-producer-lifecycle-qualification).
 
 [^wpe-profile]: WPE constructs an ephemeral `WebKitNetworkSession` and does
 not configure cookie persistence. `WpeProducerConfig::data_dir` currently
@@ -168,21 +186,18 @@ These tests establish producer support status, not end-to-end browser behavior.
 creates untrusted JavaScript PointerEvents rather than native touch events.
 This is distinct from mouse/pen support and is covered by the capability probe.
 
-[^wk6-cursor-coverage]: `mouse-target-changed` → `CursorShape`
-translation ships and is unit-tested in `webkit6_producer/cursor.rs`;
-end-to-end runtime coverage requires a real DOM hover and a non-headless
-WebKit6 host.
+[^wk6-cursor-coverage]: In the headed candidate probe, mousemove reached the
+page target as a positive control, but `poll_cursor_shape()` remained None.
+This is a tested no for Scry's current GTK 6 cursor-reporting path.
 
-[^wk6-ime-coverage]: `scryIme` UCM handler + DOM
-focusin/focusout/input/selectionchange observer ships and is
-unit-tested in `webkit6_producer/ime.rs` (5 `parse_event` tests
-verbatim from the GTK 3 / WPE precedents). End-to-end runtime
-coverage requires a real focused input element; deferred along with
-`--cursor-test`.
+[^wk6-ime-coverage]: The headed candidate probe observed trusted page autofocus
+and `TextInputFocused` metadata. Producer keyboard events were untrusted, and
+no composition or input event followed. This is partial focus observability,
+not native keyboard or IME preedit support.
 
-[^wk6-drag]: WebKitGTK 6.0 implements `send_drag_input` via JS-event
-synthesis only — `event.dataTransfer.files` is empty for pages whose
-drop handlers read it; coordinate / type discrimination still works.
+[^wk6-drag]: The headed candidate probe confirmed `send_drag_input` returns
+Ok but emits untrusted synthetic dragenter/drop events with no files
+(`dataTransfer.files.length == 0`).
 GTK 3 has the same JS-synthesis path PLUS the
 `gtk_main_do_event`-based native primary, which webkit6 lacks. No
 `--drag-test` flag in demo-linux6 because the synthesis path's

@@ -6,11 +6,10 @@
 
 //! End-to-end WPE → Vulkan round-trip integration test.
 //!
-//! Independent integration binary (separate process from the unit-test
-//! smoke) so it can stand up its own headless WebKit without colliding
-//! with the unit-test producer — see
-//! `scrying/src/wpe_producer/headless.rs`'s module doc for the
-//! one-WPE-per-process discipline.
+//! Independent integration binary (separate process from unit tests) so it
+//! owns its WebKit/headless-display lifecycle; multiple-producer cross-view
+//! behavior remains unqualified (see
+//! `scrying/src/wpe_producer/headless.rs`).
 //!
 //! Run with:
 //!   cargo test -p scrying --features wpe --test wpe_to_vulkan_roundtrip \
