@@ -34,6 +34,7 @@
 #![cfg(all(target_os = "linux", feature = "webkit6"))]
 
 mod capture;
+mod capture_readiness;
 mod config;
 mod cookies;
 mod cursor;

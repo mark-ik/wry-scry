@@ -58,3 +58,10 @@ pub(crate) fn pump_until(
     }
     Ok(())
 }
+
+/// Dispatch at most one pending GTK event without waiting. Transfer-aware
+/// snapshot polling uses this to complete WebKit's async callback while
+/// keeping the ordinary producer method non-blocking.
+pub(crate) fn pump_once() {
+    let _ = glib::MainContext::default().iteration(false);
+}

@@ -47,3 +47,10 @@ pub(crate) fn pump_until(
     }
     Ok(())
 }
+
+/// Dispatch at most one pending GTK 4 main-context source without waiting.
+/// Transfer-aware polling uses this to complete the async snapshot callback
+/// without making the shared host loop backend-aware or blocking.
+pub(crate) fn pump_once() {
+    let _ = glib::MainContext::default().iteration(false);
+}

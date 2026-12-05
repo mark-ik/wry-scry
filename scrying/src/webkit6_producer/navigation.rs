@@ -26,6 +26,7 @@ use super::producer::WebKit6Producer;
 #[derive(Default)]
 pub(crate) struct NavState {
     pub committed_uri: Option<String>,
+    pub committed_current_document: bool,
     pub finished: bool,
     pub failed: Option<String>,
     pub events: VecDeque<NavigationEvent>,
@@ -38,20 +39,22 @@ pub(crate) fn install_load_signals(webview: &WebView, state: &Rc<RefCell<NavStat
         let url = view.uri().map(|g| g.to_string()).unwrap_or_default();
         match event {
             LoadEvent::Started => {
+                st.committed_current_document = false;
                 st.finished = false;
                 st.failed = None;
                 st.events.push_back(NavigationEvent::Starting { url });
-            }
+            },
             LoadEvent::Committed => {
+                st.committed_current_document = true;
                 st.committed_uri = Some(url.clone());
                 st.events.push_back(NavigationEvent::SourceChanged { url });
-            }
+            },
             LoadEvent::Finished => {
                 st.finished = true;
                 st.events
                     .push_back(NavigationEvent::Completed { url, success: true });
-            }
-            _ => {}
+            },
+            _ => {},
         }
     });
 
@@ -101,6 +104,7 @@ pub(crate) fn wait_for_load(
 
 pub(crate) fn arm_navigation(state: &Rc<RefCell<NavState>>) {
     let mut st = state.borrow_mut();
+    st.committed_current_document = false;
     st.finished = false;
     st.failed = None;
 }

@@ -43,7 +43,9 @@ pub struct WebKit6Producer {
     pub(crate) offset: (f32, f32),
     pub(crate) frame_timeout: std::time::Duration,
     pub(crate) generation: Cell<u64>,
-    pub(crate) async_snapshot: Rc<RefCell<Option<Result<webkit6::gdk::Texture, String>>>>,
+    pub(crate) first_capture_requested_at: Cell<Option<std::time::Instant>>,
+    pub(crate) async_snapshot:
+        Rc<RefCell<Option<Result<webkit6::gdk::Texture, webkit6::glib::Error>>>>,
     pub(crate) snapshot_in_flight: Cell<bool>,
     pub(crate) snapshot_size: Cell<PhysicalSize<u32>>,
     pub(crate) nav_state: Rc<RefCell<NavState>>,
@@ -179,6 +181,7 @@ impl WebKit6Producer {
             offset: config.offset,
             frame_timeout: config.frame_timeout,
             generation: Cell::new(0),
+            first_capture_requested_at: Cell::new(None),
             async_snapshot: Rc::new(RefCell::new(None)),
             snapshot_in_flight: Cell::new(false),
             snapshot_size: Cell::new(config.size),

@@ -87,6 +87,7 @@ use webkit6::{SnapshotOptions, SnapshotRegion};
 
 use crate::{WebSurfaceError, WebSurfaceFrame};
 
+use super::capture_readiness::is_initial_create_pending;
 use super::helpers::pump_until;
 use super::producer::WebKit6Producer;
 
@@ -112,6 +113,17 @@ impl WebKit6Producer {
     /// main loop. Completions requested before the latest resize are dropped.
     pub fn try_capture_cpu_snapshot(&self) -> Result<Option<WebSurfaceFrame>, WebSurfaceError> {
         if !self.snapshot_in_flight.get() {
+            // Do not ask WebKit to snapshot an uncommitted or unmapped
+            // document. GTK4's mapped hidden window remains drawable while
+            // preserving the producer's invisible-host behavior.
+            if !self.nav_state.borrow().committed_current_document || !self.webview.is_drawable() {
+                return Ok(None);
+            }
+            self.first_capture_requested_at.set(
+                self.first_capture_requested_at
+                    .get()
+                    .or(Some(Instant::now())),
+            );
             *self.async_snapshot.borrow_mut() = None;
             self.snapshot_size.set(self.size);
             self.snapshot_in_flight.set(true);
@@ -120,7 +132,7 @@ impl WebKit6Producer {
                 SnapshotRegion::Visible,
                 SnapshotOptions::empty(),
                 gio::Cancellable::NONE,
-                move |res| *result.borrow_mut() = Some(res.map_err(|error| error.to_string())),
+                move |res| *result.borrow_mut() = Some(res),
             );
             return Ok(None);
         }
@@ -131,8 +143,27 @@ impl WebKit6Producer {
         if self.snapshot_size.get() != self.size {
             return Ok(None);
         }
-        let texture =
-            result.map_err(|e| WebSurfaceError::Platform(format!("snapshot failed: {e}")))?;
+        let texture = match result {
+            Ok(texture) => texture,
+            Err(error) => {
+                if !is_initial_create_pending(
+                    &error,
+                    self.generation.get() > 0,
+                    self.first_capture_requested_at.get(),
+                    Instant::now(),
+                    self.frame_timeout,
+                ) {
+                    return Err(WebSurfaceError::Platform(format!(
+                        "snapshot failed: {error}"
+                    )));
+                }
+                // Load completion is not a guarantee that GTK/WebKit has
+                // produced the first drawable frame. Defer only this typed
+                // WebKit error until the existing frame timeout; unrelated
+                // errors and all errors after the first frame remain visible.
+                return Ok(None);
+            },
+        };
         texture_to_frame(texture, self.next_generation()).map(Some)
     }
 

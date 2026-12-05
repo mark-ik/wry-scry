@@ -59,6 +59,7 @@ impl WebSurfaceProducer for WebKit6Producer {
                 reason: "this producer exposes CPU snapshots, not native GPU frames".into(),
             }),
             crate::FrameTransfer::PreferGpu | crate::FrameTransfer::CpuOnly => {
+                super::helpers::pump_once();
                 self.try_capture_cpu_snapshot()
             },
         }
