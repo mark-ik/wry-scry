@@ -227,6 +227,7 @@ impl SystemWebviewBackend {
 
 /// Probe result for a system-webview surface.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct WebSurfaceCapabilities {
     pub backend: SystemWebviewBackend,
     pub preferred_mode: WebSurfaceMode,
@@ -241,6 +242,7 @@ pub struct WebSurfaceCapabilities {
 
 /// Cookie-store operations exposed by a producer.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct CookieCapabilities {
     pub read: CapabilityStatus,
     pub write: CapabilityStatus,
@@ -255,6 +257,7 @@ pub struct CookieCapabilities {
 
 /// JavaScript execution operations exposed by a producer.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct ScriptCapabilities {
     pub execute: CapabilityStatus,
     pub result: CapabilityStatus,
@@ -268,6 +271,7 @@ pub struct ScriptCapabilities {
 /// `Partial` means the operation exists but has a documented degradation;
 /// hosts should inspect its detail instead of assuming browser parity.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct WebSurfaceFeatureCapabilities {
     pub cookies: CookieCapabilities,
     pub script: ScriptCapabilities,
@@ -682,6 +686,7 @@ impl WebSurfaceFrame {
 }
 
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum WebSurfaceError {
     #[error("web surface mode is unsupported: {0}")]
     Unsupported(&'static str),

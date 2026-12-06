@@ -2,10 +2,11 @@
 
 **Status (2026-12-05): in progress.**
 
-**Release note:** source candidate is still `0.7.3`; compatibility review found
-new fields on the published exhaustive `WebSurfaceCapabilities` and a new
-variant on published exhaustive `WebSurfaceError`. The semver/public-surface
-ruling is open. Commit source for CI qualification, but do not tag or publish.
+**Release note (2026-12-06):** 0.7.3 was published with this API, which broke
+semver (a new `WebSurfaceError` variant and five new fields on
+`WebSurfaceFeatureCapabilities`). Ruling: 0.7.4 from `release/0.7.x` restores
+0.7.2's public types, and `main` ships this API as 0.8.0 with the growing types
+marked `#[non_exhaustive]`. Neither is published yet.
 
 ## Goal
 

@@ -1,0 +1,22 @@
+# Changelog
+
+## 0.8.0 (unreleased)
+
+The 0.7.3 API as a breaking release. 0.7.3 added a variant to
+`WebSurfaceError` and five fields to `WebSurfaceFeatureCapabilities` (touch
+input, find-in-page, PDF rendering, profile isolation, process recovery) in a
+patch release; 0.7.4 on the `release/0.7.x` branch takes them back out for 0.7
+users.
+
+- `WebSurfaceError`, `WebSurfaceCapabilities`, `WebSurfaceFeatureCapabilities`,
+  `CookieCapabilities` and `ScriptCapabilities` are `#[non_exhaustive]`, so
+  later additions are not breaking. Code outside the crate can no longer build
+  these with struct literals or match `WebSurfaceError` without a wildcard arm.
+- Frame transfer policy (`FrameTransfer::{PreferGpu, GpuOnly, CpuOnly}`) on
+  every producer and importer, with `WebSurfaceError::UnsupportedTransfer` for
+  strict requests a backend cannot honor.
+
+## 0.7.3 (2026-12-06)
+
+Frame transfer policy on every producer and importer. Semver-incompatible
+with 0.7.2; use 0.7.4 or 0.8.0.
