@@ -46,7 +46,7 @@ use crate::native_frame::{CapabilityStatus, NativeFrameKind, UnsupportedReason};
 #[cfg(feature = "wpe")]
 use crate::{CookieCapabilities, ScriptCapabilities};
 use crate::{
-    SystemWebviewBackend, WebSurfaceCapabilities, WebSurfaceFeatureCapabilities, WebSurfaceMode,
+    SystemWebviewBackend, WebSurfaceCapabilities, WebSurfaceMode,
 };
 
 pub(crate) fn linux_wpe_capabilities() -> WebSurfaceCapabilities {
@@ -63,7 +63,7 @@ pub(crate) fn linux_wpe_capabilities() -> WebSurfaceCapabilities {
             ),
             supported_frames: vec![NativeFrameKind::DmaBufImage],
             reason: "WPE is the Linux primary backend: a headless WPEDisplay + WebKitWebView produces DmaBufImage frames, and a compatible wgpu Vulkan host imports them through Graft.",
-            features: wpe_features(),
+            features: wpe_features().public(),
         }
     } else {
         WebSurfaceCapabilities {
@@ -78,15 +78,15 @@ pub(crate) fn linux_wpe_capabilities() -> WebSurfaceCapabilities {
             cpu_snapshot: CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented),
             supported_frames: Vec::new(),
             reason: "WPE is a compile-only producer shell until the `wpe` feature is enabled; enable it to build the WPEPlatform FFI bridge and DMABUF frame production.",
-            features: wpe_features(),
+            features: wpe_features().public(),
         }
     }
 }
 
-fn wpe_features() -> WebSurfaceFeatureCapabilities {
+pub(crate) fn wpe_features() -> crate::FeatureSet {
     #[cfg(feature = "wpe")]
     {
-        WebSurfaceFeatureCapabilities {
+        crate::FeatureSet {
             cookies: CookieCapabilities {
                 read: CapabilityStatus::Supported,
                 write: CapabilityStatus::Supported,
@@ -143,7 +143,7 @@ fn wpe_features() -> WebSurfaceFeatureCapabilities {
     }
     #[cfg(not(feature = "wpe"))]
     {
-        WebSurfaceFeatureCapabilities::unsupported(
+        crate::FeatureSet::unsupported(
             UnsupportedReason::PlatformNotImplemented,
             "WPE runtime operations are unavailable because the `wpe` feature is disabled.",
         )
@@ -174,7 +174,7 @@ mod tests {
             CapabilityStatus::Unsupported(UnsupportedReason::PlatformNotImplemented)
         ));
         assert!(matches!(
-            caps.features.touch_input,
+            wpe_features().touch_input,
             CapabilityStatus::Unsupported(_)
         ));
     }
@@ -192,23 +192,23 @@ mod tests {
             CapabilityStatus::Partial(_)
         ));
         assert!(matches!(
-            caps.features.touch_input,
+            wpe_features().touch_input,
             CapabilityStatus::Unsupported(_)
         ));
         assert!(matches!(
-            caps.features.find_in_page,
+            wpe_features().find_in_page,
             CapabilityStatus::Unsupported(_)
         ));
         assert!(matches!(
-            caps.features.pdf_rendering,
+            wpe_features().pdf_rendering,
             CapabilityStatus::Unsupported(_)
         ));
         assert!(matches!(
-            caps.features.profile_isolation,
+            wpe_features().profile_isolation,
             CapabilityStatus::Unsupported(_)
         ));
         assert!(matches!(
-            caps.features.process_recovery,
+            wpe_features().process_recovery,
             CapabilityStatus::Unsupported(_)
         ));
         assert!(matches!(caps.features.ime, CapabilityStatus::Partial(_)));

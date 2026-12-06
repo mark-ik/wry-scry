@@ -267,8 +267,55 @@ pub struct ScriptCapabilities {
 ///
 /// `Partial` means the operation exists but has a documented degradation;
 /// hosts should inspect its detail instead of assuming browser parity.
+/// Touch input, find-in-page, PDF rendering, profile isolation and process
+/// recovery are reported by [`WebSurfaceProducer::extended_features`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WebSurfaceFeatureCapabilities {
+    pub cookies: CookieCapabilities,
+    pub script: ScriptCapabilities,
+    pub page_capture: CapabilityStatus,
+    pub devtools: CapabilityStatus,
+    pub downloads: CapabilityStatus,
+    pub popups: CapabilityStatus,
+    pub drag_drop: CapabilityStatus,
+    pub pointer_input: CapabilityStatus,
+    pub ime: CapabilityStatus,
+    pub accessibility: CapabilityStatus,
+    /// Stable, host-actionable explanations for degraded or unavailable
+    /// paths that do not fit in an individual status field.
+    pub degradation_reasons: Vec<&'static str>,
+}
+
+impl WebSurfaceFeatureCapabilities {
+    fn unsupported(reason: UnsupportedReason, explanation: &'static str) -> Self {
+        FeatureSet::unsupported(reason, explanation).public()
+    }
+}
+
+/// Capabilities added after 0.7.2, reported beside
+/// [`WebSurfaceFeatureCapabilities`] so its fields stay as they were.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct WebSurfaceExtendedFeatures {
+    /// Touch-specific input, distinct from mouse and pen pointer input.
+    pub touch_input: CapabilityStatus,
+    pub find_in_page: CapabilityStatus,
+    pub pdf_rendering: CapabilityStatus,
+    pub profile_isolation: CapabilityStatus,
+    pub process_recovery: CapabilityStatus,
+}
+
+impl WebSurfaceExtendedFeatures {
+    /// Every extended feature unsupported for `reason`.
+    pub fn unsupported(reason: UnsupportedReason) -> Self {
+        FeatureSet::unsupported(reason, "").extended()
+    }
+}
+
+/// Every feature a producer reports; split into the public 0.7.2 matrix and
+/// [`WebSurfaceExtendedFeatures`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct FeatureSet {
     pub cookies: CookieCapabilities,
     pub script: ScriptCapabilities,
     pub page_capture: CapabilityStatus,
@@ -290,8 +337,34 @@ pub struct WebSurfaceFeatureCapabilities {
     pub degradation_reasons: Vec<&'static str>,
 }
 
-impl WebSurfaceFeatureCapabilities {
-    fn unsupported(reason: UnsupportedReason, explanation: &'static str) -> Self {
+impl FeatureSet {
+    pub(crate) fn public(self) -> WebSurfaceFeatureCapabilities {
+        WebSurfaceFeatureCapabilities {
+            cookies: self.cookies,
+            script: self.script,
+            page_capture: self.page_capture,
+            devtools: self.devtools,
+            downloads: self.downloads,
+            popups: self.popups,
+            drag_drop: self.drag_drop,
+            pointer_input: self.pointer_input,
+            ime: self.ime,
+            accessibility: self.accessibility,
+            degradation_reasons: self.degradation_reasons,
+        }
+    }
+
+    pub(crate) fn extended(self) -> WebSurfaceExtendedFeatures {
+        WebSurfaceExtendedFeatures {
+            touch_input: self.touch_input,
+            find_in_page: self.find_in_page,
+            pdf_rendering: self.pdf_rendering,
+            profile_isolation: self.profile_isolation,
+            process_recovery: self.process_recovery,
+        }
+    }
+
+    pub(crate) fn unsupported(reason: UnsupportedReason, explanation: &'static str) -> Self {
         let status = || CapabilityStatus::Unsupported(reason.clone());
         Self {
             cookies: CookieCapabilities {
@@ -345,7 +418,7 @@ impl WebSurfaceCapabilities {
                         crate::native_frame::UnsupportedReason::HostBackendUnavailable,
                     ),
                 };
-                let features = wkwebview_features();
+                let features = wkwebview_features().public();
                 Self {
                     backend: SystemWebviewBackend::WkWebView,
                     // A Metal host makes capture possible, but it does not
@@ -503,7 +576,7 @@ fn linux_webkitgtk_capabilities() -> WebSurfaceCapabilities {
     }
 }
 
-fn webview2_features(imported_texture: &CapabilityStatus) -> WebSurfaceFeatureCapabilities {
+fn webview2_features(imported_texture: &CapabilityStatus) -> FeatureSet {
     let host_reason = if *imported_texture == CapabilityStatus::Supported {
         None
     } else {
@@ -518,7 +591,7 @@ fn webview2_features(imported_texture: &CapabilityStatus) -> WebSurfaceFeatureCa
     if let Some(reason) = host_reason {
         degradation_reasons.push(reason);
     }
-    WebSurfaceFeatureCapabilities {
+    FeatureSet {
         cookies: CookieCapabilities {
             read: CapabilityStatus::Supported,
             write: CapabilityStatus::Supported,
@@ -562,11 +635,11 @@ fn webview2_features(imported_texture: &CapabilityStatus) -> WebSurfaceFeatureCa
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) fn webview2_features_for_producer() -> WebSurfaceFeatureCapabilities {
+pub(crate) fn webview2_features_for_producer() -> FeatureSet {
     webview2_features(&CapabilityStatus::Supported)
 }
 
-fn wkwebview_features() -> WebSurfaceFeatureCapabilities {
+fn wkwebview_features() -> FeatureSet {
     let degradation_reasons = vec![
         "WKWebView cookie setters and reads do not round-trip SameSite or Partitioned attributes.",
         "WKHTTPCookieStore exposes all-cookie reads but not an exact URL-scoped query; the portable URL request is refused because host-only matching cannot be reconstructed safely.",
@@ -576,7 +649,7 @@ fn wkwebview_features() -> WebSurfaceFeatureCapabilities {
         "WKWebView exposes inspector attachment through setInspectable, but cannot open Safari Web Inspector programmatically.",
         "WKWebView accessibility-tree export is not exposed by this producer.",
     ];
-    WebSurfaceFeatureCapabilities {
+    FeatureSet {
         cookies: CookieCapabilities {
             read: CapabilityStatus::Supported,
             write: CapabilityStatus::Supported,
@@ -620,7 +693,7 @@ fn wkwebview_features() -> WebSurfaceFeatureCapabilities {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn wkwebview_features_for_producer() -> WebSurfaceFeatureCapabilities {
+pub(crate) fn wkwebview_features_for_producer() -> FeatureSet {
     wkwebview_features()
 }
 
@@ -640,7 +713,7 @@ fn probe_webview2(host: Option<&HostWgpuContext>) -> WebSurfaceCapabilities {
     } else {
         WebSurfaceMode::NativeChildOverlay
     };
-    let features = webview2_features(&imported_texture);
+    let features = webview2_features(&imported_texture).public();
 
     WebSurfaceCapabilities {
         backend: SystemWebviewBackend::WebView2,
@@ -681,16 +754,25 @@ impl WebSurfaceFrame {
     }
 }
 
+/// A producer could not honor the requested frame transfer. In 0.7.x this is
+/// carried by [`InteropError::ProducerTransferUnsupported`] so
+/// [`WebSurfaceError`] keeps its 0.7.2 variants.
+pub(crate) fn unsupported_transfer(
+    requested: FrameTransfer,
+    backend: &'static str,
+    reason: impl Into<String>,
+) -> WebSurfaceError {
+    WebSurfaceError::Interop(crate::native_frame::InteropError::ProducerTransferUnsupported {
+        requested,
+        backend,
+        reason: reason.into(),
+    })
+}
+
 #[derive(Debug, Error)]
 pub enum WebSurfaceError {
     #[error("web surface mode is unsupported: {0}")]
     Unsupported(&'static str),
-    #[error("requested {requested:?} frame transfer is unsupported by {backend}: {reason}")]
-    UnsupportedTransfer {
-        requested: FrameTransfer,
-        backend: &'static str,
-        reason: String,
-    },
     #[error("frame is not ready yet: {0}")]
     NotReady(&'static str),
     #[error(transparent)]
@@ -1589,6 +1671,12 @@ pub struct WebSurfaceSettings {
 pub trait WebSurfaceProducer {
     fn capabilities(&self) -> WebSurfaceCapabilities;
 
+    /// Capabilities added after 0.7.2. The default reports each as
+    /// unsupported; Scry's own producers override it.
+    fn extended_features(&self) -> WebSurfaceExtendedFeatures {
+        WebSurfaceExtendedFeatures::unsupported(UnsupportedReason::PlatformNotImplemented)
+    }
+
     fn mode(&self) -> WebSurfaceMode {
         self.capabilities().preferred_mode
     }
@@ -1618,11 +1706,7 @@ pub trait WebSurfaceProducer {
         if supported {
             Ok(frame)
         } else {
-            Err(WebSurfaceError::UnsupportedTransfer {
-                requested: transfer,
-                backend: "selected system-webview producer",
-                reason: "the acquired frame does not provide the requested transfer path".into(),
-            })
+            Err(crate::unsupported_transfer(transfer, "selected system-webview producer", "the acquired frame does not provide the requested transfer path"))
         }
     }
 
@@ -2062,13 +2146,13 @@ mod tests {
         ));
         assert_eq!(caps.features.pointer_input, CapabilityStatus::Supported);
         assert!(matches!(
-            caps.features.touch_input,
+            webview2_features(&caps.imported_texture).touch_input,
             CapabilityStatus::Partial(_)
         ));
-        assert_eq!(caps.features.find_in_page, CapabilityStatus::Supported);
-        assert_eq!(caps.features.pdf_rendering, CapabilityStatus::Supported);
-        assert_eq!(caps.features.profile_isolation, CapabilityStatus::Supported);
-        assert_eq!(caps.features.process_recovery, CapabilityStatus::Supported);
+        assert_eq!(webview2_features(&caps.imported_texture).find_in_page, CapabilityStatus::Supported);
+        assert_eq!(webview2_features(&caps.imported_texture).pdf_rendering, CapabilityStatus::Supported);
+        assert_eq!(webview2_features(&caps.imported_texture).profile_isolation, CapabilityStatus::Supported);
+        assert_eq!(webview2_features(&caps.imported_texture).process_recovery, CapabilityStatus::Supported);
         assert!(matches!(
             caps.features.drag_drop,
             CapabilityStatus::Partial(_)

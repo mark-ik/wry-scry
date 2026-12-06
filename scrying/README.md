@@ -85,7 +85,8 @@ acquisition plus host texture upload when the producer or native import path
 is unavailable. A pending active native stream reports `NotReady` so the
 caller can continue polling instead of receiving stale CPU pixels. `GpuOnly`
 and `CpuOnly` are strict. A mismatch returns
-`WebSurfaceError::UnsupportedTransfer` or `InteropError::UnsupportedTransfer`;
+`InteropError::ProducerTransferUnsupported` (inside `WebSurfaceError::Interop`) or
+`InteropError::UnsupportedTransfer`;
 neither strict mode silently takes the other path. `TextureImporter::import_surface_frame`
 accepts an already-acquired frame and cannot retry producer capture, so use
 `WgpuTextureImporter::import_from_producer` when PreferGpu fallback is wanted.
@@ -157,7 +158,8 @@ or `Unsupported` status. Hosts should inspect it before selecting a fallback.
 The matrix covers cookie read/write/delete/change events and attributes,
 script execution/results/exceptions and timeout behavior, page capture,
 developer tools, downloads, popups, drag/drop, pointer input, IME, and
-accessibility. `degradation_reasons` carries stable explanations for backend
+accessibility. Touch input, find-in-page, PDF rendering, profile isolation
+and process recovery are reported by `WebSurfaceProducer::extended_features`. `degradation_reasons` carries stable explanations for backend
 limits such as host API mismatches, reduced pointer metadata, and GTK's
 blocking CPU snapshot path.
 

@@ -27,6 +27,10 @@ impl WebSurfaceProducer for WebKit6Producer {
         self.capabilities.clone()
     }
 
+    fn extended_features(&self) -> crate::WebSurfaceExtendedFeatures {
+        super::gtk6_features().extended()
+    }
+
     fn mode(&self) -> WebSurfaceMode {
         self.capabilities.preferred_mode
     }
@@ -53,11 +57,7 @@ impl WebSurfaceProducer for WebKit6Producer {
         transfer: crate::FrameTransfer,
     ) -> Result<Option<WebSurfaceFrame>, WebSurfaceError> {
         match transfer {
-            crate::FrameTransfer::GpuOnly => Err(WebSurfaceError::UnsupportedTransfer {
-                requested: transfer,
-                backend: "WebKitGTK 6",
-                reason: "this producer exposes CPU snapshots, not native GPU frames".into(),
-            }),
+            crate::FrameTransfer::GpuOnly => Err(crate::unsupported_transfer(transfer, "WebKitGTK 6", "this producer exposes CPU snapshots)),
             crate::FrameTransfer::PreferGpu | crate::FrameTransfer::CpuOnly => {
                 super::helpers::pump_once();
                 self.try_capture_cpu_snapshot()

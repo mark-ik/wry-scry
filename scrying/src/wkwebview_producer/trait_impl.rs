@@ -37,6 +37,10 @@ impl WebSurfaceProducer for WkWebViewProducer {
         self.capabilities.clone()
     }
 
+    fn extended_features(&self) -> crate::WebSurfaceExtendedFeatures {
+        crate::wkwebview_features_for_producer().extended()
+    }
+
     fn acquire_frame(&mut self) -> Result<WebSurfaceFrame, WebSurfaceError> {
         if self.capture.is_none() {
             // Slice-A behavior: capture has not been started, so the
@@ -72,13 +76,8 @@ impl WebSurfaceProducer for WkWebViewProducer {
             crate::FrameTransfer::CpuOnly => self.capture_cpu_snapshot(),
             crate::FrameTransfer::GpuOnly => match self.acquire_frame()? {
                 frame @ WebSurfaceFrame::Native(_) => Ok(frame),
-                _ => Err(WebSurfaceError::UnsupportedTransfer {
-                    requested: transfer,
-                    backend: "WKWebView",
-                    reason:
-                        "ScreenCaptureKit capture is not active; the default mode is native overlay"
-                            .into(),
-                }),
+                _ => Err(crate::unsupported_transfer(transfer, "WKWebView", "ScreenCaptureKit capture is not active; the default mode is native overlay"
+                            )),
             },
             crate::FrameTransfer::PreferGpu => {
                 if self.capture.is_some() {
@@ -118,17 +117,9 @@ impl WebSurfaceProducer for WkWebViewProducer {
             crate::FrameTransfer::CpuOnly => cpu_snapshot(self),
             crate::FrameTransfer::GpuOnly => match WkWebViewProducer::try_acquire_frame(self)? {
                 Some(frame @ WebSurfaceFrame::Native(_)) => Ok(Some(frame)),
-                Some(_) => Err(WebSurfaceError::UnsupportedTransfer {
-                    requested: transfer,
-                    backend: "WKWebView",
-                    reason: "ScreenCaptureKit did not produce a native frame".into(),
-                }),
+                Some(_) => Err(crate::unsupported_transfer(transfer, "WKWebView", "ScreenCaptureKit did not produce a native frame")),
                 None if self.capture.is_some() => Ok(None),
-                None => Err(WebSurfaceError::UnsupportedTransfer {
-                    requested: transfer,
-                    backend: "WKWebView",
-                    reason: "ScreenCaptureKit is not active".into(),
-                }),
+                None => Err(crate::unsupported_transfer(transfer, "WKWebView", "ScreenCaptureKit is not active")),
             },
             crate::FrameTransfer::PreferGpu => {
                 if self.capture.is_some() {

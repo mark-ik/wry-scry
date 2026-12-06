@@ -770,7 +770,7 @@ impl WgpuTextureImporter {
                 let frame = match producer.acquire_frame_with_transfer(FrameTransfer::PreferGpu) {
                     Ok(frame) => frame,
                     Err(
-                        WebSurfaceError::UnsupportedTransfer { .. } | WebSurfaceError::Platform(_),
+                        WebSurfaceError::Interop(crate::native_frame::InteropError::ProducerTransferUnsupported { .. }) | WebSurfaceError::Platform(_),
                     ) => {
                         return self.import_cpu_fallback_with_path(producer);
                     },

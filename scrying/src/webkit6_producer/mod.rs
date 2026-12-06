@@ -51,7 +51,7 @@ mod trait_impl;
 use crate::native_frame::{CapabilityStatus, UnsupportedReason};
 use crate::{
     CookieCapabilities, ScriptCapabilities, SystemWebviewBackend, WebSurfaceCapabilities,
-    WebSurfaceFeatureCapabilities, WebSurfaceMode,
+    WebSurfaceMode,
 };
 
 pub use config::WebKit6ProducerConfig;
@@ -74,12 +74,12 @@ pub(crate) fn linux_webkit6_capabilities() -> WebSurfaceCapabilities {
         cpu_snapshot: CapabilityStatus::Supported,
         supported_frames: Vec::new(),
         reason: "WebKitGTK 6.0 / GTK 4 producer: hidden gtk4::Window hosting the WebKitWebView, CpuRgba snapshots via webkit_web_view_get_snapshot → gdk::Texture::download, with input, cookie, download, and scheme-handler bridges wired; the capability matrix reports remaining degradations explicitly.",
-        features: gtk6_features(),
+        features: gtk6_features().public(),
     }
 }
 
-fn gtk6_features() -> WebSurfaceFeatureCapabilities {
-    WebSurfaceFeatureCapabilities {
+pub(crate) fn gtk6_features() -> crate::FeatureSet {
+    crate::FeatureSet {
         cookies: CookieCapabilities {
             read: CapabilityStatus::Supported,
             write: CapabilityStatus::Supported,
@@ -149,20 +149,20 @@ mod tests {
             CapabilityStatus::Unsupported(_)
         ));
         assert!(matches!(
-            caps.features.touch_input,
+            gtk6_features().touch_input,
             CapabilityStatus::Partial(_)
         ));
         assert!(matches!(
-            caps.features.find_in_page,
+            gtk6_features().find_in_page,
             CapabilityStatus::Unsupported(_)
         ));
         assert!(matches!(
-            caps.features.pdf_rendering,
+            gtk6_features().pdf_rendering,
             CapabilityStatus::Unsupported(_)
         ));
-        assert_eq!(caps.features.profile_isolation, CapabilityStatus::Supported);
+        assert_eq!(gtk6_features().profile_isolation, CapabilityStatus::Supported);
         assert!(matches!(
-            caps.features.process_recovery,
+            gtk6_features().process_recovery,
             CapabilityStatus::Unsupported(_)
         ));
     }

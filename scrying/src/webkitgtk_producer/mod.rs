@@ -78,7 +78,7 @@ mod trait_impl;
 use crate::native_frame::{CapabilityStatus, UnsupportedReason};
 use crate::{
     CookieCapabilities, ScriptCapabilities, SystemWebviewBackend, WebSurfaceCapabilities,
-    WebSurfaceFeatureCapabilities, WebSurfaceMode,
+    WebSurfaceMode,
 };
 
 pub use config::WebKitGtkProducerConfig;
@@ -107,12 +107,12 @@ pub(crate) fn linux_webkitgtk_capabilities() -> WebSurfaceCapabilities {
         cpu_snapshot: CapabilityStatus::Supported,
         supported_frames: Vec::new(),
         reason: "WebKitGTK producer hosts an offscreen WebKitWebView and emits CpuRgba snapshots via webkit_web_view_get_snapshot. Native GPU texture import (DMABUF / wlroots screencopy) is future work; native overlay is structurally out-of-scope for the offscreen-rendering shape.",
-        features: gtk_features(),
+        features: gtk_features().public(),
     }
 }
 
-fn gtk_features() -> WebSurfaceFeatureCapabilities {
-    WebSurfaceFeatureCapabilities {
+pub(crate) fn gtk_features() -> crate::FeatureSet {
+    crate::FeatureSet {
         cookies: CookieCapabilities {
             read: CapabilityStatus::Supported,
             write: CapabilityStatus::Supported,
@@ -179,19 +179,19 @@ mod tests {
         ));
         assert!(matches!(caps.features.ime, CapabilityStatus::Partial(_)));
         assert!(matches!(
-            caps.features.touch_input,
+            gtk_features().touch_input,
             CapabilityStatus::Partial(_)
         ));
         assert!(matches!(
-            caps.features.find_in_page,
+            gtk_features().find_in_page,
             CapabilityStatus::Unsupported(_)
         ));
         assert!(matches!(
-            caps.features.pdf_rendering,
+            gtk_features().pdf_rendering,
             CapabilityStatus::Unsupported(_)
         ));
-        assert_eq!(caps.features.profile_isolation, CapabilityStatus::Supported);
-        assert_eq!(caps.features.process_recovery, CapabilityStatus::Supported);
+        assert_eq!(gtk_features().profile_isolation, CapabilityStatus::Supported);
+        assert_eq!(gtk_features().process_recovery, CapabilityStatus::Supported);
         assert!(matches!(
             caps.features.accessibility,
             CapabilityStatus::Unsupported(_)

@@ -381,23 +381,15 @@ impl WpeProducer {
             .map_err(|_| WebSurfaceError::Platform("WPE CPU-frame error slot was poisoned".into()))?
             .take()
         {
-            return Err(WebSurfaceError::UnsupportedTransfer {
-                requested: crate::FrameTransfer::CpuOnly,
-                backend: "WPE",
-                reason: format!(
+            return Err(crate::unsupported_transfer(crate::FrameTransfer::CpuOnly, "WPE", format!(
                     "the current WPE buffer could not be imported to CPU pixels: {error}"
-                ),
-            });
+                )));
         }
         #[cfg(feature = "wpe")]
         if let Some(result) = super::headless::take_retained_buffer_cpu_frame(&self.frame_sink()) {
-            let mut frame = result.map_err(|error| WebSurfaceError::UnsupportedTransfer {
-                requested: crate::FrameTransfer::CpuOnly,
-                backend: "WPE",
-                reason: format!(
+            let mut frame = result.map_err(|error| crate::unsupported_transfer(crate::FrameTransfer::CpuOnly, "WPE", format!(
                     "the current WPE buffer could not be imported to CPU pixels: {error}"
-                ),
-            })?;
+                )))?;
             frame.generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
             return Ok(Some(WebSurfaceFrame::CpuRgba {
                 size: frame.size,
@@ -534,6 +526,10 @@ impl WebSurfaceProducer for WpeProducer {
         self.capabilities.clone()
     }
 
+    fn extended_features(&self) -> crate::WebSurfaceExtendedFeatures {
+        super::wpe_features().extended()
+    }
+
     fn acquire_frame(&mut self) -> Result<WebSurfaceFrame, WebSurfaceError> {
         #[cfg(feature = "wpe")]
         {
@@ -601,11 +597,7 @@ impl WebSurfaceProducer for WpeProducer {
         }
         #[cfg(not(feature = "wpe"))]
         {
-            Err(WebSurfaceError::UnsupportedTransfer {
-                requested: transfer,
-                backend: "WPE",
-                reason: "the `wpe` feature is disabled".into(),
-            })
+            Err(crate::unsupported_transfer(transfer, "WPE", "the `wpe` feature is disabled"))
         }
     }
 
@@ -685,11 +677,7 @@ impl WebSurfaceProducer for WpeProducer {
         }
         #[cfg(not(feature = "wpe"))]
         {
-            Err(WebSurfaceError::UnsupportedTransfer {
-                requested: transfer,
-                backend: "WPE",
-                reason: "the `wpe` feature is disabled".into(),
-            })
+            Err(crate::unsupported_transfer(transfer, "WPE", "the `wpe` feature is disabled"))
         }
     }
 

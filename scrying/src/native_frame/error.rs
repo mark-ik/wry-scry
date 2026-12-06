@@ -32,6 +32,14 @@ pub enum InteropError {
         frame_kind: &'static str,
     },
 
+    /// A producer could not honor the requested frame transfer.
+    #[error("requested {requested:?} frame transfer is unsupported by {backend}: {reason}")]
+    ProducerTransferUnsupported {
+        requested: FrameTransfer,
+        backend: &'static str,
+        reason: String,
+    },
+
     #[error("backend mismatch: expected {expected}, found {actual}")]
     BackendMismatch {
         expected: &'static str,

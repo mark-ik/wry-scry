@@ -549,7 +549,7 @@ impl WkWebViewProducer {
                 cpu_snapshot: native_frame::CapabilityStatus::Supported,
                 supported_frames: vec![native_frame::NativeFrameKind::MetalTextureRef],
                 reason: "WKWebViewProducer starts as a NativeChildOverlay. A Metal-backed host may explicitly start ScreenCaptureKit capture; only a successful start changes this producer to ImportedTexture.",
-                features: crate::wkwebview_features_for_producer(),
+                features: crate::wkwebview_features_for_producer().public(),
             },
             webview,
             parent_view,
