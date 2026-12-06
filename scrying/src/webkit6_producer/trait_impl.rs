@@ -57,7 +57,7 @@ impl WebSurfaceProducer for WebKit6Producer {
         transfer: crate::FrameTransfer,
     ) -> Result<Option<WebSurfaceFrame>, WebSurfaceError> {
         match transfer {
-            crate::FrameTransfer::GpuOnly => Err(crate::unsupported_transfer(transfer, "WebKitGTK 6", "this producer exposes CPU snapshots)),
+            crate::FrameTransfer::GpuOnly => Err(crate::unsupported_transfer(transfer, "WebKitGTK 6", "this producer exposes CPU snapshots, not native GPU frames")),
             crate::FrameTransfer::PreferGpu | crate::FrameTransfer::CpuOnly => {
                 super::helpers::pump_once();
                 self.try_capture_cpu_snapshot()

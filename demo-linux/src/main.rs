@@ -322,10 +322,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("CpuOnly returned {:?}", cpu_frame.mode()).into());
         }
         match producer.try_acquire_frame_with_transfer(FrameTransfer::GpuOnly) {
-            Err(WebSurfaceError::UnsupportedTransfer {
+            Err(WebSurfaceError::Interop(scrying::InteropError::ProducerTransferUnsupported {
                 requested: FrameTransfer::GpuOnly,
                 ..
-            }) => println!("PASS: GpuOnly refused CPU-only WebKitGTK frame"),
+            })) => println!("PASS: GpuOnly refused CPU-only WebKitGTK frame"),
             Err(error) => return Err(format!("unexpected GpuOnly error: {error}").into()),
             Ok(Some(frame)) => {
                 return Err(format!("GpuOnly unexpectedly returned {:?}", frame.mode()).into());

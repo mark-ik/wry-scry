@@ -367,11 +367,13 @@ mod native_gate {
                     Err(scrying::WebSurfaceError::NotReady("native frame pending"))
                 },
                 FrameTransfer::PreferGpu | FrameTransfer::GpuOnly => {
-                    Err(scrying::WebSurfaceError::UnsupportedTransfer {
-                        requested: transfer,
-                        backend: "CPU-only test producer",
-                        reason: "native GPU frames are unavailable".into(),
-                    })
+                    Err(scrying::WebSurfaceError::Interop(
+                        scrying::InteropError::ProducerTransferUnsupported {
+                            requested: transfer,
+                            backend: "CPU-only test producer",
+                            reason: "native GPU frames are unavailable".into(),
+                        },
+                    ))
                 },
                 FrameTransfer::CpuOnly => Ok(self.cpu_frame()),
             }
