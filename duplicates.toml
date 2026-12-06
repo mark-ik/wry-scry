@@ -28,10 +28,10 @@ copies = ["1.3.2 from crates.io", "2.13.2 from crates.io"]
 holders = [
   { holds = "1.3.2", holder = "core-graphics 0.23.2", class = "drops it", newer = "0.25.0" },
   { holds = "1.3.2", holder = "core-graphics-types 0.1.3", class = "goes with it" },
-  { holds = "1.3.2", holder = "javascriptcore-rs 1.1.2", class = "drops it", newer = "2.0.0" },
+  { holds = "1.3.2", holder = "javascriptcore-rs 1.1.2", class = "drops it", newer = "2.1.0" },
   { holds = "1.3.2", holder = "redox_syscall 0.4.1", class = "goes with it" },
-  { holds = "1.3.2", holder = "webkit2gtk 2.0.2", class = "drops it", newer = "3.0.0" },
-  { holds = "1.3.2", holder = "webkit2gtk-sys 2.0.2", class = "drops it", newer = "3.0.0" },
+  { holds = "1.3.2", holder = "webkit2gtk 2.0.2", class = "drops it", newer = "3.1.0" },
+  { holds = "1.3.2", holder = "webkit2gtk-sys 2.0.2", class = "drops it", newer = "3.1.0" },
 ]
 
 [[duplicate]]
@@ -44,11 +44,11 @@ holders = [
 
 [[duplicate]]
 crate = "cairo-rs"
-copies = ["0.18.5 from crates.io", "0.22.9 from crates.io"]
+copies = ["0.18.5 from crates.io", "0.22.11 from crates.io"]
 holders = [
   { holds = "0.18.5", holder = "gdk 0.18.2", class = "drops it", newer = "0.19.0" },
   { holds = "0.18.5", holder = "gtk 0.18.2", class = "drops it", newer = "0.19.0" },
-  { holds = "0.18.5", holder = "webkit2gtk 2.0.2", class = "drops it", newer = "3.0.0" },
+  { holds = "0.18.5", holder = "webkit2gtk 2.0.2", class = "drops it", newer = "3.1.0" },
 ]
 
 [[duplicate]]
@@ -58,12 +58,12 @@ holders = [
   { holds = "0.18.2", holder = "cairo-rs 0.18.5", class = "goes with it" },
   { holds = "0.18.2", holder = "gdk-sys 0.18.2", class = "drops it", newer = "0.19.0" },
   { holds = "0.18.2", holder = "gtk-sys 0.18.2", class = "drops it", newer = "0.19.0" },
-  { holds = "0.18.2", holder = "webkit2gtk-sys 2.0.2", class = "drops it", newer = "3.0.0" },
+  { holds = "0.18.2", holder = "webkit2gtk-sys 2.0.2", class = "drops it", newer = "3.1.0" },
 ]
 
 [[duplicate]]
 crate = "cfg-expr"
-copies = ["0.15.8 from crates.io", "0.20.10 from crates.io"]
+copies = ["0.15.8 from crates.io", "0.20.11 from crates.io"]
 holders = [
   { holds = "0.15.8", holder = "system-deps 6.2.2", class = "goes with it" },
 ]
@@ -100,7 +100,7 @@ holders = [
 
 [[duplicate]]
 crate = "gdk-pixbuf"
-copies = ["0.18.5 from crates.io", "0.22.0 from crates.io"]
+copies = ["0.18.5 from crates.io", "0.22.11 from crates.io"]
 holders = [
   { holds = "0.18.5", holder = "gdk 0.18.2", class = "drops it", newer = "0.19.0" },
   { holds = "0.18.5", holder = "gtk 0.18.2", class = "drops it", newer = "0.19.0" },
@@ -119,26 +119,25 @@ holders = [
 crate = "getrandom"
 copies = ["0.3.4 from crates.io", "0.4.3 from crates.io"]
 holders = [
-  { holds = "0.3.4", holder = "ahash 0.8.12", class = "still needs it", newer = "0.8.15" },
   { holds = "0.3.4", holder = "rand_core 0.9.5", class = "drops it", newer = "0.10.1" },
 ]
 
 [[duplicate]]
 crate = "gio"
-copies = ["0.18.4 from crates.io", "0.22.10 from crates.io"]
+copies = ["0.18.4 from crates.io", "0.22.11 from crates.io"]
 holders = [
   { holds = "0.18.4", holder = "gdk 0.18.2", class = "drops it", newer = "0.19.0" },
   { holds = "0.18.4", holder = "gdk-pixbuf 0.18.5", class = "goes with it" },
   { holds = "0.18.4", holder = "gtk 0.18.2", class = "drops it", newer = "0.19.0" },
   { holds = "0.18.4", holder = "pango 0.18.3", class = "goes with it" },
-  { holds = "0.18.4", holder = "scrying 0.7.3", class = "family" },
+  { holds = "0.18.4", holder = "scrying 0.8.0", class = "family" },
   { holds = "0.18.4", holder = "soup3 0.5.0", class = "goes with it" },
-  { holds = "0.18.4", holder = "webkit2gtk 2.0.2", class = "drops it", newer = "3.0.0" },
+  { holds = "0.18.4", holder = "webkit2gtk 2.0.2", class = "drops it", newer = "3.1.0" },
 ]
 
 [[duplicate]]
 crate = "gio-sys"
-copies = ["0.18.1 from crates.io", "0.22.9 from crates.io"]
+copies = ["0.18.1 from crates.io", "0.22.11 from crates.io"]
 holders = [
   { holds = "0.18.1", holder = "gdk-pixbuf-sys 0.18.0", class = "goes with it" },
   { holds = "0.18.1", holder = "gdk-sys 0.18.2", class = "drops it", newer = "0.19.0" },
@@ -146,38 +145,39 @@ holders = [
   { holds = "0.18.1", holder = "glib 0.18.5", class = "goes with it" },
   { holds = "0.18.1", holder = "gtk-sys 0.18.2", class = "drops it", newer = "0.19.0" },
   { holds = "0.18.1", holder = "soup3-sys 0.5.0", class = "goes with it" },
-  { holds = "0.18.1", holder = "webkit2gtk 2.0.2", class = "drops it", newer = "3.0.0" },
-  { holds = "0.18.1", holder = "webkit2gtk-sys 2.0.2", class = "drops it", newer = "3.0.0" },
+  { holds = "0.18.1", holder = "webkit2gtk 2.0.2", class = "drops it", newer = "3.1.0" },
+  { holds = "0.18.1", holder = "webkit2gtk-sys 2.0.2", class = "drops it", newer = "3.1.0" },
 ]
 
 [[duplicate]]
 crate = "glib"
-copies = ["0.18.5 from crates.io", "0.22.10 from crates.io"]
+copies = ["0.18.5 from crates.io", "0.22.11 from crates.io"]
 holders = [
   { holds = "0.18.5", holder = "atk 0.18.2", class = "drops it", newer = "0.19.0" },
   { holds = "0.18.5", holder = "cairo-rs 0.18.5", class = "goes with it" },
+  { holds = "0.18.5", holder = "demo-linux 0.1.0", class = "family" },
   { holds = "0.18.5", holder = "demo-wpe 0.1.0", class = "family" },
   { holds = "0.18.5", holder = "gdk 0.18.2", class = "drops it", newer = "0.19.0" },
   { holds = "0.18.5", holder = "gdk-pixbuf 0.18.5", class = "goes with it" },
   { holds = "0.18.5", holder = "gio 0.18.4", class = "goes with it" },
   { holds = "0.18.5", holder = "gtk 0.18.2", class = "drops it", newer = "0.19.0" },
-  { holds = "0.18.5", holder = "javascriptcore-rs 1.1.2", class = "drops it", newer = "2.0.0" },
+  { holds = "0.18.5", holder = "javascriptcore-rs 1.1.2", class = "drops it", newer = "2.1.0" },
   { holds = "0.18.5", holder = "pango 0.18.3", class = "goes with it" },
-  { holds = "0.18.5", holder = "scrying 0.7.3", class = "family" },
+  { holds = "0.18.5", holder = "scrying 0.8.0", class = "family" },
   { holds = "0.18.5", holder = "soup3 0.5.0", class = "goes with it" },
-  { holds = "0.18.5", holder = "webkit2gtk 2.0.2", class = "drops it", newer = "3.0.0" },
+  { holds = "0.18.5", holder = "webkit2gtk 2.0.2", class = "drops it", newer = "3.1.0" },
 ]
 
 [[duplicate]]
 crate = "glib-macros"
-copies = ["0.18.5 from crates.io", "0.22.9 from crates.io"]
+copies = ["0.18.5 from crates.io", "0.22.11 from crates.io"]
 holders = [
   { holds = "0.18.5", holder = "glib 0.18.5", class = "goes with it" },
 ]
 
 [[duplicate]]
 crate = "glib-sys"
-copies = ["0.18.1 from crates.io", "0.22.9 from crates.io"]
+copies = ["0.18.1 from crates.io", "0.22.11 from crates.io"]
 holders = [
   { holds = "0.18.1", holder = "atk-sys 0.18.2", class = "drops it", newer = "0.19.0" },
   { holds = "0.18.1", holder = "cairo-sys-rs 0.18.2", class = "goes with it" },
@@ -187,11 +187,11 @@ holders = [
   { holds = "0.18.1", holder = "glib 0.18.5", class = "goes with it" },
   { holds = "0.18.1", holder = "gobject-sys 0.18.0", class = "goes with it" },
   { holds = "0.18.1", holder = "gtk-sys 0.18.2", class = "drops it", newer = "0.19.0" },
-  { holds = "0.18.1", holder = "javascriptcore-rs-sys 1.1.1", class = "drops it", newer = "2.0.0" },
+  { holds = "0.18.1", holder = "javascriptcore-rs-sys 1.1.1", class = "drops it", newer = "2.1.0" },
   { holds = "0.18.1", holder = "pango-sys 0.18.0", class = "goes with it" },
   { holds = "0.18.1", holder = "soup3-sys 0.5.0", class = "goes with it" },
-  { holds = "0.18.1", holder = "webkit2gtk 2.0.2", class = "drops it", newer = "3.0.0" },
-  { holds = "0.18.1", holder = "webkit2gtk-sys 2.0.2", class = "drops it", newer = "3.0.0" },
+  { holds = "0.18.1", holder = "webkit2gtk 2.0.2", class = "drops it", newer = "3.1.0" },
+  { holds = "0.18.1", holder = "webkit2gtk-sys 2.0.2", class = "drops it", newer = "3.1.0" },
 ]
 
 [[duplicate]]
@@ -211,16 +211,16 @@ holders = [
   { holds = "0.18.0", holder = "gio-sys 0.18.1", class = "goes with it" },
   { holds = "0.18.0", holder = "glib 0.18.5", class = "goes with it" },
   { holds = "0.18.0", holder = "gtk-sys 0.18.2", class = "drops it", newer = "0.19.0" },
-  { holds = "0.18.0", holder = "javascriptcore-rs-sys 1.1.1", class = "drops it", newer = "2.0.0" },
+  { holds = "0.18.0", holder = "javascriptcore-rs-sys 1.1.1", class = "drops it", newer = "2.1.0" },
   { holds = "0.18.0", holder = "pango-sys 0.18.0", class = "goes with it" },
   { holds = "0.18.0", holder = "soup3-sys 0.5.0", class = "goes with it" },
-  { holds = "0.18.0", holder = "webkit2gtk 2.0.2", class = "drops it", newer = "3.0.0" },
-  { holds = "0.18.0", holder = "webkit2gtk-sys 2.0.2", class = "drops it", newer = "3.0.0" },
+  { holds = "0.18.0", holder = "webkit2gtk 2.0.2", class = "drops it", newer = "3.1.0" },
+  { holds = "0.18.0", holder = "webkit2gtk-sys 2.0.2", class = "drops it", newer = "3.1.0" },
 ]
 
 [[duplicate]]
 crate = "hashbrown"
-copies = ["0.15.5 from crates.io", "0.16.1 from crates.io", "0.17.1 from crates.io"]
+copies = ["0.15.5 from crates.io", "0.16.1 from crates.io", "0.17.2 from crates.io"]
 holders = [
   { holds = "0.15.5", holder = "gpu-descriptor 0.3.2", class = "latest" },
   { holds = "0.16.1", holder = "gpu-allocator 0.28.0", class = "latest" },
@@ -301,7 +301,7 @@ holders = [
 
 [[duplicate]]
 crate = "pango-sys"
-copies = ["0.18.0 from crates.io", "0.22.9 from crates.io"]
+copies = ["0.18.0 from crates.io", "0.22.11 from crates.io"]
 holders = [
   { holds = "0.18.0", holder = "gdk-sys 0.18.2", class = "drops it", newer = "0.19.0" },
   { holds = "0.18.0", holder = "gtk-sys 0.18.2", class = "drops it", newer = "0.19.0" },
@@ -353,8 +353,8 @@ holders = [
 crate = "soup3"
 copies = ["0.5.0 from crates.io", "0.9.0 from crates.io"]
 holders = [
-  { holds = "0.5.0", holder = "scrying 0.7.3", class = "family" },
-  { holds = "0.5.0", holder = "webkit2gtk 2.0.2", class = "drops it", newer = "3.0.0" },
+  { holds = "0.5.0", holder = "scrying 0.8.0", class = "family" },
+  { holds = "0.5.0", holder = "webkit2gtk 2.0.2", class = "drops it", newer = "3.1.0" },
 ]
 
 [[duplicate]]
@@ -362,7 +362,7 @@ crate = "soup3-sys"
 copies = ["0.5.0 from crates.io", "0.9.0 from crates.io"]
 holders = [
   { holds = "0.5.0", holder = "soup3 0.5.0", class = "goes with it" },
-  { holds = "0.5.0", holder = "webkit2gtk-sys 2.0.2", class = "drops it", newer = "3.0.0" },
+  { holds = "0.5.0", holder = "webkit2gtk-sys 2.0.2", class = "drops it", newer = "3.1.0" },
 ]
 
 [[duplicate]]
@@ -374,7 +374,7 @@ holders = [
 
 [[duplicate]]
 crate = "syn"
-copies = ["1.0.109 from crates.io", "2.0.119 from crates.io", "3.0.9 from crates.io"]
+copies = ["1.0.109 from crates.io", "2.0.119 from crates.io", "3.0.10 from crates.io"]
 holders = [
   { holds = "1.0.109", holder = "proc-macro-error 1.0.4", class = "latest" },
   { holds = "2.0.119", holder = "arg_enum_proc_macro 0.3.4", class = "latest" },
@@ -388,13 +388,12 @@ holders = [
   { holds = "2.0.119", holder = "num-derive 0.4.2", class = "drops it", newer = "0.5.1" },
   { holds = "2.0.119", holder = "num_enum_derive 0.7.6", class = "latest" },
   { holds = "2.0.119", holder = "palette_derive 0.7.7", class = "latest" },
-  { holds = "2.0.119", holder = "pin-project-internal 1.1.13", class = "drops it", newer = "1.2.0" },
   { holds = "2.0.119", holder = "profiling-procmacros 1.0.18", class = "latest" },
   { holds = "2.0.119", holder = "thiserror-impl 1.0.69", class = "goes with it" },
   { holds = "2.0.119", holder = "webview2-com-macros 0.8.1", class = "latest" },
   { holds = "2.0.119", holder = "windows-implement 0.60.2", class = "still needs it", newer = "0.101.0" },
   { holds = "2.0.119", holder = "windows-interface 0.59.3", class = "still needs it", newer = "0.101.0" },
-  { holds = "2.0.119", holder = "zerocopy-derive 0.8.63", class = "still needs it", newer = "0.8.66" },
+  { holds = "2.0.119", holder = "zerocopy-derive 0.8.66", class = "latest" },
 ]
 
 [[duplicate]]
@@ -409,10 +408,10 @@ holders = [
   { holds = "6.2.2", holder = "glib-sys 0.18.1", class = "goes with it" },
   { holds = "6.2.2", holder = "gobject-sys 0.18.0", class = "goes with it" },
   { holds = "6.2.2", holder = "gtk-sys 0.18.2", class = "drops it", newer = "0.19.0" },
-  { holds = "6.2.2", holder = "javascriptcore-rs-sys 1.1.1", class = "drops it", newer = "2.0.0" },
+  { holds = "6.2.2", holder = "javascriptcore-rs-sys 1.1.1", class = "drops it", newer = "2.1.0" },
   { holds = "6.2.2", holder = "pango-sys 0.18.0", class = "goes with it" },
   { holds = "6.2.2", holder = "soup3-sys 0.5.0", class = "goes with it" },
-  { holds = "6.2.2", holder = "webkit2gtk-sys 2.0.2", class = "drops it", newer = "3.0.0" },
+  { holds = "6.2.2", holder = "webkit2gtk-sys 2.0.2", class = "drops it", newer = "3.1.0" },
   { holds = "7.0.8", holder = "javascriptcore6-sys 0.6.0", class = "latest" },
   { holds = "7.0.8", holder = "soup3-sys 0.9.0", class = "latest" },
   { holds = "7.0.8", holder = "webkit6-sys 0.6.0", class = "latest" },
@@ -446,7 +445,7 @@ holders = [
 
 [[duplicate]]
 crate = "toml"
-copies = ["0.8.2 from crates.io", "1.2.1+spec-1.1.0 from crates.io"]
+copies = ["0.8.2 from crates.io", "1.2.3+spec-1.1.0 from crates.io"]
 holders = [
   { holds = "0.8.2", holder = "system-deps 6.2.2", class = "goes with it" },
 ]
@@ -463,7 +462,7 @@ holders = [
 
 [[duplicate]]
 crate = "toml_edit"
-copies = ["0.19.15 from crates.io", "0.20.2 from crates.io", "0.25.19+spec-1.1.0 from crates.io"]
+copies = ["0.19.15 from crates.io", "0.20.2 from crates.io", "0.25.21+spec-1.1.0 from crates.io"]
 holders = [
   { holds = "0.19.15", holder = "proc-macro-crate 1.3.1", class = "goes with it" },
   { holds = "0.20.2", holder = "proc-macro-crate 2.0.2", class = "goes with it" },
@@ -471,15 +470,32 @@ holders = [
 ]
 
 [[duplicate]]
-crate = "windows-sys"
-copies = ["0.52.0 from crates.io", "0.59.0 from crates.io", "0.61.2 from crates.io"]
+crate = "windows-link"
+copies = ["0.101.0 from crates.io", "0.2.1 from crates.io"]
 holders = [
-  { holds = "0.52.0", holder = "errno 0.3.14", class = "still needs it", newer = "0.3.15" },
-  { holds = "0.52.0", holder = "gio-sys 0.22.9", class = "still needs it", newer = "0.22.11" },
-  { holds = "0.52.0", holder = "rustix 1.1.6", class = "latest" },
-  { holds = "0.52.0", holder = "winapi-util 0.1.11", class = "latest" },
+  { holds = "0.2.1", holder = "gethostname 1.1.0", class = "latest" },
+  { holds = "0.2.1", holder = "jni 0.22.4", class = "latest" },
+  { holds = "0.2.1", holder = "libloading 0.8.9", class = "still needs it", newer = "0.9.1" },
+  { holds = "0.2.1", holder = "parking_lot_core 0.9.12", class = "still needs it", newer = "0.10.0" },
+  { holds = "0.2.1", holder = "windows-core 0.62.2", class = "drops it", newer = "0.101.0" },
+  { holds = "0.2.1", holder = "windows-future 0.3.2", class = "drops it", newer = "0.101.0" },
+  { holds = "0.2.1", holder = "windows-numerics 0.3.1", class = "drops it", newer = "0.101.0" },
+  { holds = "0.2.1", holder = "windows-result 0.4.1", class = "drops it", newer = "0.101.0" },
+  { holds = "0.2.1", holder = "windows-strings 0.5.1", class = "drops it", newer = "0.101.0" },
+  { holds = "0.2.1", holder = "windows-sys 0.61.2", class = "goes with it" },
+  { holds = "0.2.1", holder = "windows-threading 0.2.1", class = "drops it", newer = "0.101.0" },
+]
+
+[[duplicate]]
+crate = "windows-sys"
+copies = ["0.101.0 from crates.io", "0.52.0 from crates.io", "0.59.0 from crates.io", "0.61.2 from crates.io"]
+holders = [
   { holds = "0.52.0", holder = "winit 0.30.13", class = "latest" },
   { holds = "0.59.0", holder = "rustix 0.38.44", class = "goes with it" },
+  { holds = "0.61.2", holder = "errno 0.3.15", class = "latest" },
+  { holds = "0.61.2", holder = "gio-sys 0.22.11", class = "latest" },
+  { holds = "0.61.2", holder = "rustix 1.1.6", class = "latest" },
+  { holds = "0.61.2", holder = "winapi-util 0.1.11", class = "latest" },
 ]
 
 [[duplicate]]
