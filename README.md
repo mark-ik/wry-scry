@@ -1,5 +1,71 @@
 # wgpu-scry
 
+Show the operating system's own web view inside a `wgpu` app. The
+[`scrying`](scrying/) crate drives WebView2 on Windows, WKWebView on macOS, and
+WebKitGTK or WPE on Linux, and hands each page to the host as a texture on the
+host's `wgpu` device (shared GPU memory where the platform allows it, CPU
+pixels where it does not). Navigation, input, ordered page events, script
+results and cookies go back the other way through one `WebSurfaceProducer`
+trait. Nothing is bundled: the app uses the browser engine the system already
+has.
+
+| Platform | Engine | GPU frames | CPU frames |
+| --- | --- | --- | --- |
+| Windows | WebView2 | DX12 shared texture | Yes |
+| macOS 14+ | WKWebView | ScreenCaptureKit to Metal; opt-in, needs Screen Recording permission | Snapshot, no permission needed |
+| Linux | WPE | DMA-BUF into Vulkan | Yes (also the GL route) |
+| Linux | WebKitGTK 4.1, 6.0 | No | Snapshot |
+
+On macOS the default is a native child overlay that is visible and interactive
+without any capture. `scrying` supports `wgpu` 28, 29 and 30 (default).
+
+```toml
+[dependencies]
+wgpu = "30"
+scrying = "0.8"   # on Linux add one of: webkitgtk-fallback, webkit6, wpe
+```
+
+```rust,ignore
+use scrying::{
+    FrameTransfer, HostWgpuContext, PlatformWebSurfaceConfig, PlatformWebSurfaceProducer,
+    WebSurfaceProducer, WgpuTextureImporter,
+};
+
+let importer = WgpuTextureImporter::new(HostWgpuContext::new(device.clone(), queue.clone()));
+
+// Windows shown; each platform's producer takes its own window or session handle.
+let config = PlatformWebSurfaceConfig::new(size, user_data_dir);
+let mut producer = unsafe { PlatformWebSurfaceProducer::new(hwnd, config)? };
+producer.load_url("https://example.com")?;
+
+// Each frame: GPU import if available, CPU upload otherwise.
+let imported = importer.import_from_producer(&mut producer, FrameTransfer::PreferGpu)?;
+```
+
+`FrameTransfer::GpuOnly` and `CpuOnly` refuse with a typed error instead of
+switching paths. Runnable demos: `cargo run -p demo-win`, `demo-mac`,
+`demo-linux`, `demo-linux6`, `demo-wpe` (see [Use](#use)).
+
+## Known limits
+
+- Live macOS GPU frames need the app to hold the Screen Recording permission.
+  Capture on Intel Macs still fails its release battery and is under diagnosis.
+- WebKitGTK delivers CPU snapshots only, and WebKitGTK 6 input is synthesized
+  through JavaScript.
+- WPE is headless: no runtime resize, no touch input, no persistent profiles,
+  and it needs WPEWebKit plus a working GPU and Wayland session. Read the
+  [WPE deployment limits](docs/wpe-deployment.md#constraints-before-installing).
+- Backends do not offer identical browser features; downloads, popups, find,
+  PDF and custom schemes are per-backend. See the
+  [parity matrix](docs/parity-matrix.md).
+- Crash recovery for WebKitGTK 6 and WPE, and broader IME support, are open.
+
+The 0.7 line ends at 0.7.4, which restores 0.7.2's public types; the new API
+is 0.8. Release-by-release receipts are under
+[Status and history](#status-and-history).
+
+## Status and history
+
 System-webview frame adapter for wgpu hosts. The [`scrying`](scrying/)
 library embeds the platform webview (WebView2, WKWebView, WebKitGTK, WPE),
 produces frames the host renderer can consume as GPU textures or CPU
