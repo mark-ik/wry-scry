@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.8.0 (unreleased)
+## 0.8.1 (unreleased)
+
+- crates.io keywords and categories. Metadata only; no API or behaviour
+  change.
+
+## [0.8.0](https://crates.io/crates/scrying/0.8.0) - 2026-12-06
 
 The 0.7.3 API as a breaking release. 0.7.3 added a variant to
 `WebSurfaceError` and five fields to `WebSurfaceFeatureCapabilities` (touch
