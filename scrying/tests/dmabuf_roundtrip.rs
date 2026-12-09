@@ -40,6 +40,8 @@
 //! Run with `cargo test --manifest-path scrying/Cargo.toml --test dmabuf_roundtrip -- --nocapture`
 //! to see the diagnostic print statements.
 
+#![allow(deprecated)] // drives the raw-descriptor constructor a C producer would use
+
 #![cfg(target_os = "linux")]
 
 use std::ffi::c_void;

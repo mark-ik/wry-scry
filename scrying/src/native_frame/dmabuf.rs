@@ -411,6 +411,7 @@ mod ownership_tests {
     }
 
     #[test]
+    #[allow(deprecated)] // covers the raw-descriptor constructor's custody
     fn raw_constructor_error_closes_all_valid_descriptors() {
         let _fd_lock = crate::lock_fd_table();
         let first = pipe_fd();

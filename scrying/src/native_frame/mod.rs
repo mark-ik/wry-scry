@@ -215,6 +215,7 @@ impl Dx12SharedTexture {
     /// `handle` must be a valid, non-null NT handle with one close obligation
     /// owned by the caller. Scry takes that obligation and closes it when the
     /// frame's RAII custody is dropped.
+    #[deprecated(note = "adopt the handle as an `OwnedHandle` and use `from_owned_handle`")]
     #[cfg(target_os = "windows")]
     pub unsafe fn from_raw_owned_handle(
         size: PhysicalSize<u32>,
@@ -325,6 +326,7 @@ impl MetalTextureRef {
     /// `raw_metal_texture` must be a non-null pointer with a retain owned by
     /// the caller. Scry takes that retain and releases it when the frame is
     /// dropped.
+    #[deprecated(note = "adopt the retain as a `Retained` and use `from_retained`")]
     pub unsafe fn from_raw_retained(
         size: PhysicalSize<u32>,
         format: wgpu::TextureFormat,
@@ -461,6 +463,7 @@ impl DmaBufImage {
     /// Every non-negative descriptor must be uniquely owned by the caller.
     /// This function takes all descriptors immediately and closes every valid
     /// one if validation fails. Repeating a numeric descriptor is invalid.
+    #[deprecated(note = "adopt the descriptors as `OwnedFd`s and use `from_owned_buffers`")]
     pub unsafe fn from_owned_raw_buffers(
         size: PhysicalSize<u32>,
         format: wgpu::TextureFormat,

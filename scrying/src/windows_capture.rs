@@ -56,13 +56,13 @@ use crate::{WebSurfaceError, WebSurfaceFrame};
 
 /// Metadata for a captured WebView2 frame before it has been converted into a
 /// `NativeFrame::Dx12SharedTexture`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WebView2D3D11CaptureFrame {
     pub size: PhysicalSize<u32>,
     pub format: wgpu::TextureFormat,
     pub generation: u64,
-    /// Raw `ID3D11Texture2D *`. The capture owner retains lifetime.
-    pub raw_d3d11_texture: *mut std::ffi::c_void,
+    /// The captured texture. This frame holds its own COM reference.
+    pub d3d11_texture: ID3D11Texture2D,
 }
 
 /// Owns a D3D11 device that can allocate NT-handle-shareable textures.
@@ -360,14 +360,11 @@ impl D3D11SharedTextureFactory {
             )));
         }
 
-        let copy_result = with_borrowed_d3d11_texture(capture.raw_d3d11_texture, |source| {
-            // SAFETY: `target` and `source` are live D3D11 textures on this context, with
-            // matching size and format.
-            unsafe {
-                self.context.CopyResource(target, source);
-            }
-            Ok(())
-        });
+        // SAFETY: `target` and the captured texture are live D3D11 textures on this
+        // context, with matching size and format.
+        unsafe {
+            self.context.CopyResource(target, &capture.d3d11_texture);
+        }
 
         // Wait for the GPU to finish the copy before releasing the keyed mutex
         // and handing the shared NT handle to the D3D12 consumer.
@@ -378,7 +375,6 @@ impl D3D11SharedTextureFactory {
             WebSurfaceError::Platform(format!("ReleaseSync(0) on shared dest failed: {error}"))
         });
 
-        copy_result?;
         sync_result?;
         release_result?;
         Ok(())
@@ -390,14 +386,11 @@ impl D3D11SharedTextureFactory {
         capture: WebView2D3D11CaptureFrame,
         fence_mode: &FenceMode,
     ) -> Result<u64, WebSurfaceError> {
-        with_borrowed_d3d11_texture(capture.raw_d3d11_texture, |source| {
-            // SAFETY: `target` and `source` are live D3D11 textures on this context, with
-            // matching size and format.
-            unsafe {
-                self.context.CopyResource(target, source);
-            }
-            Ok(())
-        })?;
+        // SAFETY: `target` and the captured texture are live D3D11 textures on this
+        // context, with matching size and format.
+        unsafe {
+            self.context.CopyResource(target, &capture.d3d11_texture);
+        }
         // Order matters: CopyResource queues the copy, Signal queues a fence
         // signal after it, Flush commits the batch to the GPU. The signal
         // becomes visible to the consumer's `ID3D12CommandQueue::Wait` only
@@ -764,12 +757,11 @@ fn capture_graphics_item_frame_once_after_start(
         ))
     })?;
 
-    let raw_texture = Interface::as_raw(&texture);
     let shared_frame = factory.copy_capture_into_shared_frame(WebView2D3D11CaptureFrame {
         size: PhysicalSize::new(content_size.Width as u32, content_size.Height as u32),
         format: wgpu::TextureFormat::Bgra8Unorm,
         generation: 1,
-        raw_d3d11_texture: raw_texture,
+        d3d11_texture: texture,
     })?;
 
     let _ = frame.Close();
@@ -872,9 +864,7 @@ impl WebView2DxgiSharedHandleFrame {
 pub fn export_capture_frame_shared_handle(
     frame: WebView2D3D11CaptureFrame,
 ) -> Result<WebView2DxgiSharedHandleFrame, WebSurfaceError> {
-    with_borrowed_d3d11_texture(frame.raw_d3d11_texture, |texture| {
-        shared_handle_from_texture(texture, frame.size, frame.format, frame.generation)
-    })
+    shared_handle_from_texture(&frame.d3d11_texture, frame.size, frame.format, frame.generation)
 }
 
 /// Describes the Windows proof path without owning COM/WinRT objects yet.
@@ -956,26 +946,6 @@ fn dxgi_format_for_wgpu(
             "only Rgba8Unorm and Bgra8Unorm D3D11 capture textures are supported",
         )),
     }
-}
-
-fn with_borrowed_d3d11_texture<R>(
-    raw: *mut std::ffi::c_void,
-    f: impl FnOnce(&ID3D11Texture2D) -> Result<R, WebSurfaceError>,
-) -> Result<R, WebSurfaceError> {
-    if raw.is_null() {
-        return Err(WebSurfaceError::Platform(
-            "D3D11 capture texture pointer was null".to_string(),
-        ));
-    }
-
-    // SAFETY: relies on `WebView2D3D11CaptureFrame`'s documented contract that its
-    // owner keeps the texture alive; this safe helper checks only for null
-    // and cannot enforce that.
-    unsafe { ID3D11Texture2D::from_raw_borrowed(&raw) }
-        .ok_or_else(|| {
-            WebSurfaceError::Platform("failed to borrow ID3D11Texture2D pointer".to_string())
-        })
-        .and_then(f)
 }
 
 fn with_borrowed_composition_visual<R>(

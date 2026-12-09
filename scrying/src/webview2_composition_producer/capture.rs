@@ -287,7 +287,6 @@ impl WebView2CompositionProducer {
         // returned texture is an owned COM reference.
         let texture = unsafe { access.GetInterface::<ID3D11Texture2D>() }
             .map_err(platform("GetInterface<ID3D11Texture2D>"))?;
-        let raw_texture = Interface::as_raw(&texture);
         self.generation = self.generation.saturating_add(1);
         // Each host-visible frame gets its own destination texture. An
         // explicit fence orders this D3D11 copy before the host's D3D12
@@ -306,7 +305,7 @@ impl WebView2CompositionProducer {
                 size: captured_size,
                 format: wgpu::TextureFormat::Bgra8Unorm,
                 generation: self.resource_epoch,
-                raw_d3d11_texture: raw_texture,
+                d3d11_texture: texture,
             },
         )?;
         let _ = frame.Close();
