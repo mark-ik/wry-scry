@@ -6,10 +6,17 @@ install + runtime story.
 
 The WPE producer is a *headless* WebKit backend: it constructs its own
 `WPEDisplayHeadless` + `WebKitWebView` and exports rendered content as
-DMABUF fds (plus an optional `VkSemaphore` opaque fd). It is the
-strongest Linux producer in the parity matrix — pre-composition GPU
-extraction with explicit cross-API sync — but it is also the most
-constrained at install time.
+DMABUF fds. It is the strongest Linux producer in the parity matrix, with
+pre-composition GPU extraction, but it is also the most constrained at
+install time. Frames carry `SyncMechanism::None`: WPE exposes no per-buffer
+fence, so the producer attaches no semaphore fd and ordering rests on the
+`buffer-rendered` signal. The import path accepts an external semaphore fd
+if a later WPE supplies one.
+
+Revised 2026-12-08 against scrying 0.8.1 and the cue contract: corrected the
+sync claim above. The 2026-12-05 native gates ran on WPEWebKit 2.54.3
+(`design_docs/2026-12-05_frame-transfer-plan.md`, Findings); the 2.52.5
+versions and pixel receipt below keep their recorded scope.
 
 ## Constraints before installing
 

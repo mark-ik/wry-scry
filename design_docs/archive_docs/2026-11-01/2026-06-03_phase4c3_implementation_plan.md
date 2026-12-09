@@ -10,7 +10,7 @@
 
 **Tech Stack:** Rust 2024, `glib` 0.18 (`connect_closure` / `closure_local!`), hand-written `extern "C"` to `libWPEWebKit-2.0.so`, model A thread-affine producer.
 
-**Spec:** [`2026-06-03_phase4c3_navigation_resize.md`](../../2026-06-03_phase4c3_navigation_resize.md)
+**Spec:** [`2026-06-03_phase4c3_navigation_resize.md`](../2026-12-08/2026-06-03_phase4c3_navigation_resize.md)
 
 **Conventions:**
 - All FFI compiles only under `--features wpe` (same gate as 4c.2).
@@ -880,7 +880,7 @@ In `design_docs/2026-05-15_phase4_strategy.md`, find the checklist block and upd
 ```markdown
 - [x] **4c.3** Producer navigation (navigate_to_string / navigate_to_url
       / poll_navigation_event) + resize via WPEToplevel; spec
-      [`2026-06-03_phase4c3_navigation_resize.md`](../../2026-06-03_phase4c3_navigation_resize.md),
+      [`2026-06-03_phase4c3_navigation_resize.md`](../2026-12-08/2026-06-03_phase4c3_navigation_resize.md),
       plan [`2026-06-03_phase4c3_implementation_plan.md`](2026-06-03_phase4c3_implementation_plan.md).
 - [ ] **4c.4** Input forwarding via `wpe_view_event(WPEEvent*)` —
       keyboard / pointer / scroll / touch / IME. WPEPlatform path, not

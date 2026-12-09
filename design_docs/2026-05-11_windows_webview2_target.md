@@ -4,6 +4,15 @@
 [`2026-05-07_platform_ceilings.md`](2026-05-07_platform_ceilings.md) on
 2026-05-11.
 
+Revised 2026-12-08 against scrying 0.8.1 and the cue contract: touch is
+marked Partial per the 2026-12-05 headed probe, and the 0.8.0 frame transfer
+routes are noted. On Windows `GpuOnly` uses the WGC texture path and
+`CpuOnly` uses a decoded WebView2 PNG snapshot; both passed headed on
+RTX 4060/DX12 with a 600-second stress run
+([frame transfer plan](2026-12-05_frame-transfer-plan.md)). The producer
+decomposition record is archived at
+[`archive_docs/2026-12-08/2026-05-12_windows_decomposition_plan.md`](archive_docs/2026-12-08/2026-05-12_windows_decomposition_plan.md).
+
 The attached-root native keyboard and shared-root multi-pane findings below
 remain separate from capture-only/offscreen-host input acceptance. See the
 [next-release and consumer gates](2026-06-28_improvement_backlog.md#next-release-and-consumer-gates)
@@ -71,8 +80,10 @@ Very good for app/browser integration:
   popups, crashes, auth, permissions, downloads, DevTools, settings, and
   cookie/profile state all have public WebView2-shaped paths.
 - Input is strong in pure visual hosting **for the single-WebView-per-HWND
-  case**: mouse, wheel, touch, pen, focus, cursor, OLE drag-in, real
-  hardware keyboard, and programmatic Win32 `SendInput` all work
+  case**: mouse, wheel, pen, focus, cursor, OLE drag-in, real
+  hardware keyboard, and programmatic Win32 `SendInput` all work; native
+  touch is Partial (2026-12-05 headed probe: pointerup only, mismatched ID,
+  no pointerdown)
   (verified 2026-05-12 / 2026-05-13; `--keyboard-test` PASSes 3/3 after
   removing a smoke bug where a `producer.send_mouse_input` click was
   shifting DOM focus off the target). The composition controller does not
@@ -196,7 +207,7 @@ Audited against
   `SourceChanged`, `NavigationCompleted`, document-title events, and
   `ProcessFailed` mapping to `NavigationEvent::ContentProcessTerminated`.
 - Input: mouse and wheel via `SendMouseInput`; touch/pen/pointer via
-  `SendPointerInput`; focus via `MoveFocus`; cursor-change events; and OLE
+  `SendPointerInput` (touch Partial, see the revision note above); focus via `MoveFocus`; cursor-change events; and OLE
   `DragEnter` / `DragOver` / `DragLeave` / `Drop`. **Real hardware keyboard
   AND programmatic Win32 `SendInput` both work in pure CompositionController**:
   hardware keystrokes from a user-clicked-in field produce normal `keydown` /

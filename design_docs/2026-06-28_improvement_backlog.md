@@ -5,7 +5,22 @@ Prioritized, actionable follow-ups for `scrying`, distinct from the descriptive
 where*). This lists *what to do next* and why. Library work belongs here;
 host and adapter work remains with its owning repository.
 
-**Status (2026-11-01):** reconciled against git and the retained release
+**Status (2026-12-08):** Scry 0.8.0 is published (2026-12-06, tag
+`scrying-v0.8.0`) with the frame transfer policy and `#[non_exhaustive]`
+public types; `main` is 0.8.1, unreleased, metadata only. The December plans
+([backend parity and stability](2026-12-04_backend-parity-and-stability_plan.md),
+[frame transfer](2026-12-05_frame-transfer-plan.md)) closed the parity
+matrix's unanswered cells and added ten-minute stress gates. Items those
+plans closed are struck below. Items carried in from the phase records
+archived under `archive_docs/2026-12-08/` are in
+[their own section](#carried-from-the-archived-phase-records-2026-12-08).
+
+Revised 2026-12-08 against scrying 0.8.1 and the cue contract: new status,
+closed items struck, host paths moved to Inker and Graphshell, Cue added as a
+consumer, archived-record follow-ups carried in. No build, native test or
+publication was performed by this revision.
+
+**Status (2026-11-01), kept for the record:** reconciled against git and the retained release
 receipts. Scry 0.7.1 (2026-09-04) closed ownership/import and ordered-completion
 work. Scry 0.7.2 (published 2026-10-07, tag `scrying-v0.7.2`) shipped the
 macOS capture-status diagnostics, the bounded WGC queue repair, the WPE
@@ -41,7 +56,9 @@ the subsequent ownership closure are recorded in the progress log below.
   statuses and `Partial` caveats for pointer metadata, drag payloads, IME
   preedit, and Safari inspector attachment. The neutral shared-contract
   extraction remains a separate assessment; this matrix does not adapt Graft
-  or change Inker's dependency.
+  or change Inker's dependency. (2026-12-08: `webcue::Surface` in `wgpu-cue`
+  is now a shared host contract over Scry and Weld. Whether it closes this
+  item belongs to the Graft plan's P7, not settled here.)
 
 - **2026-09-04 — release closure:** published Scry 0.7.1 consumes Graft 0.6.0
   one-way from the registry. Native descriptors retain move-only custody until
@@ -75,20 +92,86 @@ the subsequent ownership closure are recorded in the progress log below.
   open. WKWebView native input forwarding and portable editable-state
   observability are distinct claims; the latter remains unverified in the
   parity matrix. Downstream Mere currently reduces WebView2 editable-state
-  payloads to diagnostics rather than retaining the host bridge data.
-- **Close the test-coverage `?` rows.** Touch (every backend), macOS IME observability, and
-  find/pdf/profile (webkit6) are all "no test flag exercises it." Build out the
-  cross-backend trait-test infra so guesses become verified ✔/✘ rows.
+  payloads to diagnostics rather than retaining the host bridge data
+  (recorded 2026-10-05; the adapter has since moved to the Inker repository
+  and this is unverified 2026-12-08).
+- ~~**Close the test-coverage `?` rows.**~~ Closed 2026-12-05 by the backend
+  parity plan: `WebSurfaceFeatureCapabilities` answers touch, IME, find, PDF,
+  profile isolation and process recovery, and no `?` cell remains in
+  [`docs/parity-matrix.md`](../docs/parity-matrix.md). A capability answer is
+  not a runtime test of every operation; the matrix footnotes say which rows
+  have one.
+- **Intel Mac capture.** The ScreenCaptureKit cadence gate is still open and
+  the December stress run has not been repeated on Intel hardware (pending a
+  graphical login, per the frame transfer plan).
+- **wgpu 31 row.** The tested opt-in source delta is held outside the
+  manifest at `Code/testing/wgpu-scry/wgpu-31-opt-in.patch`. Its recorded
+  blocker was a Graft registry release with a matching row. Graft's source
+  now carries `wgpu-31`; which published `grafting` version first carries it
+  is unverified 2026-12-08. Ruling on record: add 31 without changing the
+  default (`wgpu-graft/design_docs/2026-11-01_triplet_release_plan.md`, D2).
+- **Shared `FrameTransfer` type.** Scry defines `FrameTransfer` locally.
+  Re-export Graft's shared policy type only once a crates.io release carries
+  it (Mark, 2026-12-05, recorded in the frame transfer plan). Whether a
+  published `grafting` carries it is unverified 2026-12-08.
+
+## Carried from the archived phase records (2026-12-08)
+
+The WPE, WebKitGTK and Windows phase records were archived under
+`archive_docs/2026-12-08/` once their work had landed. These are the points in them that
+are still open. The parity matrix is the per-cell record; this list is what
+to do.
+
+- **WPE runtime resize.** The 4c.3 record specified resize through
+  `wpe_toplevel_resize`. The shipped producer returns `Unsupported` and keeps
+  the size given at construction. Upstream has the headless resize vfunc, so
+  this is a Scry limit to lift, not an upstream block.
+- **WPE touch.** Headless touch dispatch through `wpe_view_event` blocks.
+  Needs a gesture-controller or screen state the headless display lacks, or a
+  typed refusal before dispatch.
+- **WPE key metadata.** Keys arrive trusted but as `key === "Unidentified"`
+  because the keyval is zero. Derive a keyval.
+- **WPE drag and IME composition.** `send_drag_input` is `Unsupported`.
+  Editable-focus state is observable; composition is not qualified.
+- **WPE and WebKitGTK 6.0 control gaps.** Both return typed `Unsupported` for
+  reload/stop/back/forward, `apply_settings`, popup interception and
+  `move_focus`. WPE emitted no `TitleChanged` on the native fixture. See the
+  [platform parity matrix](2026-05-07_platform_ceilings.md#cross-platform-parity-matrix).
+- **WPE producer fence.** Frames carry `SyncMechanism::None` because
+  WPEPlatform exposes no per-buffer fence. The external-semaphore import path
+  is in place for a WPE release that supplies one. Upstream-dependent.
+- **Other Linux drivers.** The shared-fd DCC plane layout is verified on AMD
+  Renoir/RADV only. Run the plane-fd diagnostic in
+  `scrying/tests/wpe_to_vulkan_roundtrip.rs` on Intel or NVIDIA before
+  claiming them.
+- **WebKitGTK 4.1 input tail.** Full `GtkIMContext` preedit, true per-sequence
+  touch events and native drag with real file payloads are not built.
+- **Windows final static pixel.** Unchanged: see
+  [next-release gates](#next-release-and-consumer-gates).
 
 ## Upstream-blocked (track, not actionable here)
 
 - **WebKitGTK 6.0 zero-copy import.** Blocked on GTK 4 exposing `GdkDmabufTexture`
   plane accessors (only the builder side is public through 4.22), so webkit6 falls
   back to a full CPU pixel download per frame. See `[^wk6-dmabuf]`.
+- **Disjoint-fd multi-plane and YUV DMABUF import.** Moved to Graft, which
+  now owns Vulkan DMABUF import and refuses both:
+  `wgpu-graft/design_docs/2026-11-01_triplet_release_plan.md` (P6).
 
-## Host-side (Mere and Turnstone, not this crate)
+## Host-side (Inker, Cue and Turnstone, not this crate)
 
-- **Mere adapter truth and reachability.** `scrying-engine` already forwards
+- **Cue adapter.** `cue-scry` (`wgpu-cue/adapters/scry`) wraps Scry producers
+  behind Cue's shared host contract (`wgpu-cue/docs/contract.md`) and requires
+  `scrying` 0.8. It runs Scry's `WgpuTextureImporter` on the host device and
+  passes the host's `FrameTransfer` choice to the nonblocking tagged calls.
+  Its gates are in `wgpu-cue/design_docs/2026-12-04_public-engine-adapters_plan.md`.
+  The contract records that the WKWebView producer emits no editable-state
+  events and has no semantic transport; those are Scry-side gaps if a Cue
+  host needs them.
+- **Inker adapter truth and reachability** (recorded 2026-10-05 against Mere;
+  the adapter now lives in the Inker repository and requires `scrying` 0.8
+  from git `main`; the claims below are unverified 2026-12-08).
+  `scrying-engine` already forwards
   navigation, input, zoom settings, cookies, and ordered script/cookie
   completions. The October 5 audit found concrete-producer claims exceeding
   reachable Inker operations; a concurrent Mere B0 source patch narrows those
@@ -96,21 +179,30 @@ the subsequent ownership closure are recorded in the progress log below.
   unsupported defaults; downloads lose typed lifecycle details; IME caret state
   becomes diagnostics. Validate that patch, then bridge the needed typed
   requests/events in Mere. CPU/Png/overlay frames also have no Inker frame
-  mapping. Source: `mere/crates/inker/engines/scrying-engine/src/{producer,translation}.rs`.
+  mapping. Source: `inker/crates/inker/engines/scrying-engine/src/{producer,translation}.rs`.
 - **Turnstone host construction and owned import.** Register an optional Scry
   adapter at the same Mere revision as Inker, construct on the UI thread after
   window/device readiness, and consume the owned native frame with explicit
   producer synchronization on every paint, including reused resource epochs.
   Pelt supplies the Windows construction/import precedent at
-  `mere/ports/pelt/desktop/{scrying_receipt,dx12_surface}.rs`. Profile persistence,
+  `graphshell/host/ports/pelt/desktop/{scrying_receipt,dx12_surface}.rs`.
+  Turnstone's own gates are in
+  `turnstone/design_docs/2026-11-02_browser_surface_implementation_plan.md`. Profile persistence,
   routing, focus, prompt UI, and download destinations remain Turnstone policy.
 - **Other platform hosts.** WKWebView needs its parent view, nonblocking run-loop
   integration, privacy consent, and Metal import. WPE needs a fixed-size and
-  process-isolation policy compatible with its headless limitations. GTK CPU
+  process-isolation policy compatible with its headless limitations. ~~GTK CPU
   frames require a downstream upload path before being offered as composited
-  browser tiles.
+  browser tiles.~~ Closed in 0.8.0: `CpuOnly` and `PreferGpu` upload CPU frames
+  into the host device inside Scry's importer.
 
 ## Next-release and consumer gates
+
+Since 0.8.0 (2026-12-06): this repository records no registry-only consumer
+receipt for 0.8.0. Cue's lock resolves `scrying` 0.8.0 from crates.io, and
+Cue's WPE consumer rerun against the exact final producer hash is recorded
+as pending in the frame transfer plan. The paragraphs below were written
+for 0.7.2 and keep their scope.
 
 The October 5 Windows capture repair drains at most the two-slot WGC pool per
 coalesced readiness notification, closes superseded samples, and hands off the
@@ -119,7 +211,7 @@ nonblocking and explicit-wait acquisition use it. It shipped in `scrying` 0.7.2
 (published 2026-10-07, tag `scrying-v0.7.2`; release notes
 `docs/receipts/scry_release_readiness_20261007/release072-current-release-notes.md`).
 Its scope and focused validation (five passing Windows unit tests, formatting
-and whitespace checks) are recorded in the [Windows plan](2026-05-12_windows_decomposition_plan.md#capture-queue-maintenance-2026-10-05).
+and whitespace checks) are recorded in the [Windows plan](archive_docs/2026-12-08/2026-05-12_windows_decomposition_plan.md#capture-queue-maintenance-2026-10-05).
 The 0.7.2 registry consumer receipt
 (`docs/receipts/scry_release_readiness_20261007/release072-publication-README.md`)
 passes RTX 4060 / DX12 Core 23/23, Capture 3/3 and a first-frame pixel control.

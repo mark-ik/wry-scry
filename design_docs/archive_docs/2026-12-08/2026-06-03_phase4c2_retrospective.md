@@ -1,8 +1,10 @@
 # Phase 4c.2 retrospective — what the implementation actually taught us
 
+**Archived 2026-12-08.** The lessons hold; the maintained statement of them is `docs/wpe-deployment.md`. Lesson 2 predates the 2026-12-05 probe that ran two producers in one process; repeated construct and drop is still unqualified. Kept as written apart from this note and repointed links. Open follow-ups: [improvement backlog](../../2026-06-28_improvement_backlog.md#carried-from-the-archived-phase-records-2026-12-08).
+
 **Date:** 2026-06-03
 **Scope:** Findings during execution of the
-[4c.2 plan](archive_docs/2026-11-01/2026-05-20_phase4c2_implementation_plan.md) against the
+[4c.2 plan](../2026-11-01/2026-05-20_phase4c2_implementation_plan.md) against the
 [4c.2 spec](2026-05-20_phase4c_wpe_platform_producer.md), captured here
 so 4c.3+ doesn't have to relearn them.
 

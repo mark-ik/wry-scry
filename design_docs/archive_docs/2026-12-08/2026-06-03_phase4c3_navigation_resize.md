@@ -1,7 +1,9 @@
 # Phase 4c.3 — Navigation + Resize for the WPE Producer
 
+**Archived 2026-12-08.** Navigation landed. Resize did not ship as designed here: `WpeProducer::resize` returns `Unsupported` and the size is fixed at construction. Kept as written apart from this note and repointed links. Open follow-ups: [improvement backlog](../../2026-06-28_improvement_backlog.md#carried-from-the-archived-phase-records-2026-12-08).
+
 Implements checklist item **4c.3** from
-[`2026-05-15_phase4_strategy.md`](2026-05-15_phase4_strategy.md), narrowed
+[`2026-05-15_phase4_strategy.md`](../../2026-05-15_phase4_strategy.md), narrowed
 per the 4c.2 retrospective: navigation + resize land in this phase; input
 forwarding is bumped to its own follow-on phase (renumbered 4c.4 once that
 spec lands).

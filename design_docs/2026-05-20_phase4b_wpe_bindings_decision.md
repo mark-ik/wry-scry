@@ -11,6 +11,15 @@ and sketches the `gir` configuration for the generatable portion.
 > new WPEPlatform API. The "where the crates live" decision stands;
 > the gir sketch is now informational (this build ships no GIR).
 
+Revised 2026-12-08 against scrying 0.8.1 and the cue contract: this is the
+standing bindings decision. The producer shipped on inline FFI
+(`scrying/src/wpe_producer/ffi.rs`) over the WPEPlatform headless API, with
+the `glib` crate for GObject mechanics (option 2 below; the `wpe` feature
+pulls `gio`, `glib` and `soup`). Checklist items 4c.2 onward have landed;
+their records are archived under `archive_docs/2026-12-08/`. Whether the
+standalone `wpe-rs` bindings repository exists is unverified 2026-12-08.
+The 2026-12-05 native gates ran on WPEWebKit 2.54.3.
+
 ## The decision
 
 **Layered, two-track.** Don't conflate "unblock the scrying WPE
@@ -293,7 +302,10 @@ stays a thin hand-written layer on top.
 
 - [x] **4c.1** Working WPE install → `philn/wpewebkit` COPR, 2.52.3,
   smoke-tested headless
-- [ ] **4c.2** Inline FFI for WPEPlatform headless + `WPEBufferDMABuf`
-  → `DmaBufImage` → `enqueue_dmabuf_frame` (the `buffer-rendered` seam)
-- [ ] **4c.3** WebKitWebView bound to `WPEDisplayHeadless`; navigation
-- [ ] **4c.x** rest unchanged (input, cookies, schemes, demo, docs)
+- [x] **4c.2** Inline FFI for WPEPlatform headless + `WPEBufferDMABuf`
+  → `DmaBufImage` → `enqueue_dmabuf_frame` (the `buffer-rendered` seam).
+  Landed; record: `archive_docs/2026-12-08/2026-05-20_phase4c_wpe_platform_producer.md`.
+- [x] **4c.3** WebKitWebView bound to `WPEDisplayHeadless`; navigation.
+  Landed. Runtime resize is not shipped (`Unsupported`).
+- [x] **4c.x** rest (input, cookies, schemes, demo, docs). Landed; see the
+  checklist in [`2026-05-15_phase4_strategy.md`](2026-05-15_phase4_strategy.md).

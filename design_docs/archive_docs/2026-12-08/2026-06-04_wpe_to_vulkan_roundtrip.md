@@ -1,5 +1,7 @@
 # End-to-end WPE → Vulkan round-trip integration test
 
+**Archived 2026-12-08.** The harness landed; pixel sampling was added by 4a.x and is now a hard gate. Kept as written apart from this note and repointed links. Open follow-ups: [improvement backlog](../../2026-06-28_improvement_backlog.md#carried-from-the-archived-phase-records-2026-12-08).
+
 Closes the loop the 4c.2 retrospective + 4c.3 final review both flagged as
 the next natural step: take the `DmaBufImage` a real headless WPE render
 produces and hand it to Phase 4a's `import_dmabuf_image`, proving the

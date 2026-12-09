@@ -1,5 +1,7 @@
 # Phase 4c.5.b — Cookies (WPE)
 
+**Archived 2026-12-08.** WPE cookie get, set and delete landed. Kept as written apart from this note and repointed links. Open follow-ups: [improvement backlog](../../2026-06-28_improvement_backlog.md#carried-from-the-archived-phase-records-2026-12-08).
+
 Direct port of `webkitgtk_producer/cookies.rs` (142 lines). Same shape:
 get the `WebKitCookieManager` off the producer's `WebKitNetworkSession`,
 wrap GAsync ops as sync calls by pumping the producer's `MainContext`

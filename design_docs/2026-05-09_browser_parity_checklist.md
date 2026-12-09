@@ -43,6 +43,13 @@ storage, or capture effect. Linux backend receipts are grouped in the detailed
 
 ## Evidence scope (2026-12-05)
 
+Revised 2026-12-08 against scrying 0.8.1 and the cue contract: added the
+0.8.0 release to the evidence scope, corrected the Linux cell of the GPU sync
+row, and repointed the Windows plan link to the archive. Scry 0.8.0
+(published 2026-12-06, tag `scrying-v0.8.0`) carries the API the 2026-12-05
+probes ran against as a source candidate. This repository records no
+registry-only consumer receipt for 0.8.0.
+
 The rows describe concrete producer capabilities. A downstream host or adapter
 must expose the corresponding operation before reporting it available to users.
 The retained registry-only release receipt covers Scry 0.7.1 on WebView2/DX12,
@@ -91,8 +98,8 @@ until a matching runtime result arrives. The backend split lives in the
 | Resize correctness (dim-match guard) | ✅ | ✅ | 🚫 | GTK 4.1/6 accept 320×240 but fresh post-navigation frames remain 480×320; WPE returns typed Unsupported and fresh DMABUF remains 1024×768. macOS rejects stale pre-resize SCK samples; Windows drops mismatched WGC frames |
 | DPI awareness across monitor moves | ✅ | ✅ | n/a | GTK producers are offscreen and WPE is headless; these producer shapes have no monitor-move scale observer. macOS backing-scale changes re-apply `config.size`; Windows covers scale changes with `--scale-test` |
 | Capture cadence probe (`CaptureMetrics`) | ✅ | ✅ | ⏳ | macOS exposes `samples_received` / `samples_consumed`; Windows also reports `stale_frames_dropped` for resize/restart diagnostics |
-| Final static paint after coalesced WGC arrivals | n/a | ⏳ | n/a | The bounded queue drain that repairs the one-dequeue/two-arrival mismatch shipped in `scrying` 0.7.2 (published 2026-10-07); five focused tests pass and the 0.7.2 registry consumer passes Core 23/23, Capture 3/3 and a first-frame pixel control, but no receipt yet observes the final static DOM state in imported pixels after coalesced arrivals, so native acceptance remains open in the [Windows plan](2026-05-12_windows_decomposition_plan.md#capture-queue-maintenance-2026-10-05). Registry 0.7.1 retains the old path; DOM titles/import counts alone do not prove freshness |
-| Cross-API GPU sync (explicit fences) | ✅ | ✅ | ✅ | macOS producer encodes `MTLCommandBuffer::encodeSignalEvent_value` and producer-side waits before handoff; Windows supports `D3D12_FENCE_FLAG_SHARED` when the host supplies a shared fence handle, with the older barrier path as fallback. Architectural follow-up on macOS: consumer-side `encodeWaitForEvent:value:` via the wgpu-hal Metal escape removes the CPU stall entirely (~1ms per acquire saved) |
+| Final static paint after coalesced WGC arrivals | n/a | ⏳ | n/a | The bounded queue drain that repairs the one-dequeue/two-arrival mismatch shipped in `scrying` 0.7.2 (published 2026-10-07); five focused tests pass and the 0.7.2 registry consumer passes Core 23/23, Capture 3/3 and a first-frame pixel control, but no receipt yet observes the final static DOM state in imported pixels after coalesced arrivals, so native acceptance remains open in the [Windows plan](archive_docs/2026-12-08/2026-05-12_windows_decomposition_plan.md#capture-queue-maintenance-2026-10-05). Registry 0.7.1 retains the old path; DOM titles/import counts alone do not prove freshness |
+| Cross-API GPU sync (explicit fences) | ✅ | ✅ | ⚠ | WPE frames carry `SyncMechanism::None` (WPEPlatform exposes no per-buffer fence; the external-semaphore import path is reserved), and the GTK producers deliver CPU frames with nothing to fence. macOS producer encodes `MTLCommandBuffer::encodeSignalEvent_value` and producer-side waits before handoff; Windows supports `D3D12_FENCE_FLAG_SHARED` when the host supplies a shared fence handle, with the older barrier path as fallback. Architectural follow-up on macOS: consumer-side `encodeWaitForEvent:value:` via the wgpu-hal Metal escape removes the CPU stall entirely (~1ms per acquire saved) |
 | Color management — Display P3 SDR | ✅ | 🚫 | ⏳ | macOS exposes `ColorPipeline::DisplayP3`; Windows WebView2/WGC currently reports fixed `ColorPipeline::Srgb` + `Bgra8Unorm` because the public composition capture path exposes no P3 color-space control |
 | Color management — HDR / 16-float | ✅ | 🚫 | ⏳ | macOS exposes `ColorPipeline::Hdr16f`; Windows WebView2/WGC currently has no public HDR / 16-float capture target for this path |
 | Pre-composition extraction | 🚫 | 🚫 | ⏳ | macOS would need direct `CALayer.contents` access pre-WindowServer-composite; Windows would need Microsoft to expose pre-DComp WebView2 textures; WPE is the strategic path that can expose pre-composition buffers natively |
@@ -141,8 +148,7 @@ until a matching runtime result arrives. The backend split lives in the
   remaining work is browser-shape API completion rather than frame
   production. `✅` rows were checked against
   [`webview2_composition_producer.rs`](../scrying/src/webview2_composition_producer.rs);
-  `⏳` rows are public-WebView2-shaped follow-ups; `?` rows are still
-  unaudited or need a design call. Runtime assertions should land in
+  `⏳` rows are public-WebView2-shaped follow-ups. Runtime assertions should land in
   [`demo-win`](../demo-win/) rather than the cross-platform selector
   smoke; it now has `--scripted`, `--browser-test`, and
   `--cookie-test` / `--profile-test` one-shot modes for the shipped
@@ -156,7 +162,7 @@ until a matching runtime result arrives. The backend split lives in the
   runtime resize is unsupported, touch dispatch is blocked, and multiple
   producers/process recovery need their own hosting solution. GTK producers
   deliver CPU frames; WebKitGTK 6.0 input is JS-synthesized and untrusted.
-  Remaining "?" rows need backend-specific acceptance, not an inferred common
+  Remaining ⏳ rows need backend-specific acceptance, not an inferred common
   Linux result. See [the parity matrix](../docs/parity-matrix.md) and
   [WPE deployment](../docs/wpe-deployment.md).
 

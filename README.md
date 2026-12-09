@@ -26,9 +26,18 @@ before setup.
 Extracted from
 [`wgpu-graft`](https://github.com/merely-made/wgpu-graft) on 2026-05-05.
 
-## Status (2026-11-01 source audit)
+## Status (revised 2026-12-08)
 
-`scrying` 0.7.2 is the current published release (2026-10-07, tag
+`scrying` 0.8.1 is the current published release (tag `scrying-v0.8.1`; see
+the [changelog](scrying/CHANGELOG.md)). It adds crates.io metadata to 0.8.0
+(2026-12-06, tag `scrying-v0.8.0`), which carries the frame transfer policy
+below and marks the growing public types `#[non_exhaustive]`. 0.7.3 is
+semver-incompatible with 0.7.2; 0.7 users take 0.7.4 (published, tag
+`scrying-v0.7.4`). This repository records no registry-only consumer receipt
+for 0.8. The receipts below are
+for 0.7.2 and 0.7.1 and keep their recorded scope.
+
+`scrying` 0.7.2 was published 2026-10-07 (tag
 `scrying-v0.7.2`; [release notes](docs/receipts/scry_release_readiness_20261007/release072-current-release-notes.md)).
 Its post-publication registry-only consumer receipts pass on WebView2/DX12
 (RTX 4060), WKWebView/Metal (M4) and WPE/Vulkan (RADV); Intel macOS capture
@@ -40,7 +49,7 @@ Neither establishes identical browser capabilities across all five backends.
 Native frame resources have move-only, RAII custody, and the primary WebView2, WKWebView,
 and WPE producers expose correlated asynchronous script results through one
 ordered event queue. It carries feature-selected wgpu 28/29/30, defaults to
-wgpu 30, and requires at least wgpu 30.0.1 on that row.
+wgpu 30, and requires at least wgpu 30.0.2 on that row.
 
 - Frame transports are proven per platform: Windows WebView2 capture into a
   shared D3D11 texture imported by wgpu D3D12 (the reference
@@ -54,7 +63,8 @@ wgpu 30, and requires at least wgpu 30.0.1 on that row.
   trait or reachable through downstream adapters. Per-backend caveats live in
   [`docs/parity-matrix.md`](docs/parity-matrix.md).
 - DX12, Metal, and Vulkan/DMABUF imports delegate to published `grafting`
-  0.6.0; Scry keeps webview and sync policy.
+  (requirement `0.6.2`); Scry keeps
+  webview and sync policy.
 - Private Windows/macOS/Linux fleet CI runs `python3 scripts/ci.py` on trusted
   `main`; it is separate from headed platform qualification and does not use
   GitHub Actions.
@@ -107,9 +117,9 @@ sudo apt install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-de
 cargo run -p demo-linux
 ```
 
-That probe writes `snapshot.png` in the current directory. Fedora 44 WPE
+That probe writes `scrying-linux-snapshot.png` in the current directory. Fedora 44 WPE
 requires a Wayland session and Vulkan-capable GPU bootstrap; its headless,
-single-producer lifetime and no-resize/no-touch limits are described above.
+fixed-size, no-touch and producer-lifecycle limits are described above.
 
 ### Embed in a wgpu host
 
@@ -118,7 +128,7 @@ For hosts that want a system webview rendered inside their own pipeline:
 ```toml
 [dependencies]
 wgpu = "30"
-scrying = { version = "0.7", default-features = false, features = ["wgpu-30"] }
+scrying = { version = "0.8", default-features = false, features = ["wgpu-30"] }
 ```
 
 The wgpu 30 row is shared by all workspace members. On Linux, combine it
@@ -162,6 +172,11 @@ The family splits engine embedding by target:
 [`wgpu-graft`](https://github.com/merely-made/wgpu-graft) (Servo, plus the
 shared `grafting` interop core), `wgpu-scry` (system webviews), and
 [`wgpu-weld`](https://github.com/merely-made/wgpu-weld) (CEF/Chromium).
+`wgpu-cue` sits above all three: its `cue-scry` adapter wraps a Scry producer
+behind `webcue::Surface` and `wgpu_cue::Engine`, passes the host's
+`FrameTransfer` choice to Scry's nonblocking tagged acquisition calls, and
+requires `scrying` 0.8. Scry does not depend on Cue. The shared host contract
+is `wgpu-cue/docs/contract.md`.
 
 ## License
 

@@ -10,7 +10,7 @@
 
 **Tech Stack:** Rust 2024 integration test, `wgpu`, `pollster` (existing dev-deps), `scrying::{WpeProducer, WgpuTextureImporter, build_dmabuf_capable_device, ...}`, gated on `cfg(all(target_os = "linux", feature = "wpe"))`.
 
-**Spec:** [`2026-06-04_wpe_to_vulkan_roundtrip.md`](../../2026-06-04_wpe_to_vulkan_roundtrip.md)
+**Spec:** [`2026-06-04_wpe_to_vulkan_roundtrip.md`](../2026-12-08/2026-06-04_wpe_to_vulkan_roundtrip.md)
 
 **Conventions:**
 - Test is `#[ignore]`d; run manually with
