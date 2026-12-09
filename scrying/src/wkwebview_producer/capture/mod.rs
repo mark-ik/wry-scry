@@ -251,6 +251,8 @@ impl CaptureDiagnosticsState {
 /// `NSNumber`/`CFNumber`. The generic casts only express that documented
 /// layout; malformed or absent attachments remain `None` diagnostics.
 fn screen_frame_status(sample: &CMSampleBuffer) -> Option<SCFrameStatus> {
+    // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+    // objc2 marks it unsafe because the framework contract is unchecked.
     let attachments = unsafe { sample.sample_attachments_array(false) }?;
     type FrameAttachments = CFArray<CFDictionary<CFString, CFNumber>>;
     // SAFETY: ScreenCaptureKit documents the sample-attachments array as an
@@ -306,9 +308,12 @@ define_class!(
             // SCK sends Idle/Started/etc. samples without image payloads.
             // They may arrive after a Complete sample before the host polls;
             // replacing the slot with them would discard the pending frame.
+            // SAFETY: `sample_buffer` is the live sample SCK passes to this callback.
             let image = unsafe { sample_buffer.image_buffer() }.map(|_| {
                 // Retain only an image-bearing sample; it must outlive this
                 // callback until the main-thread consumer acquires it.
+                // SAFETY: `sample_buffer` is live for this callback; the retain keeps it
+                // alive until the main-thread consumer takes it.
                 let retained = unsafe { CFRetained::retain(NonNull::from(sample_buffer)) };
                 QueuedSampleBuffer(retained)
             });
@@ -362,6 +367,8 @@ define_class!(
 impl StreamErrorDelegate {
     pub(super) fn new(error_slot: Arc<Mutex<Option<String>>>) -> Retained<Self> {
         let this = Self::alloc().set_ivars(error_slot);
+        // SAFETY: `this` is a freshly allocated instance with its ivars set; NSObject's
+        // init returns it initialized.
         unsafe { msg_send![super(this), init] }
     }
 }
@@ -620,6 +627,8 @@ pub(super) fn make_stream_configuration(
         kCGColorSpaceDisplayP3, kCGColorSpaceExtendedLinearDisplayP3, kCGColorSpaceSRGB,
     };
     use objc2_core_video::kCVPixelFormatType_64RGBAHalf;
+    // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+    // objc2 marks it unsafe because the framework contract is unchecked.
     unsafe {
         let cfg = SCStreamConfiguration::new();
         cfg.setWidth(window_pixel_size.width.max(1) as usize);
@@ -765,6 +774,8 @@ impl WkWebViewProducer {
         // Synchronously stop on the SCK background thread, but don't
         // block the main thread waiting — completion errors are
         // surfaced via `stream_error` if useful.
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe {
             capture.stream.stopCaptureWithCompletionHandler(None);
             let _ = capture.stream.removeStreamOutput_type_error(

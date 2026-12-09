@@ -71,6 +71,8 @@ define_class!(
             navigation_action: &WKNavigationAction,
             _window_features: &WKWindowFeatures,
         ) -> *mut WKWebView {
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             let url = unsafe {
                 navigation_action
                     .request()
@@ -138,6 +140,8 @@ impl UiDelegate {
             state: nav_state,
             permission_handler,
         });
+        // SAFETY: `this` is a freshly allocated instance with its ivars set; NSObject's
+        // init returns it initialized.
         unsafe { msg_send![super(this), init] }
     }
 
@@ -151,6 +155,8 @@ impl UiDelegate {
         kind: PermissionKind,
     ) -> WKPermissionDecision {
         let request_origin = security_origin_to_string(origin);
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         let frame_url = unsafe { frame.request().URL() }
             .and_then(|u| u.absoluteString())
             .map(|s| s.to_string())
@@ -180,8 +186,14 @@ impl UiDelegate {
 /// Render a `WKSecurityOrigin` as a `scheme://host[:port]` string,
 /// matching what JS-side code sees in `window.location.origin`.
 fn security_origin_to_string(origin: &WKSecurityOrigin) -> String {
+    // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+    // objc2 marks it unsafe because the framework contract is unchecked.
     let scheme = unsafe { origin.protocol() }.to_string();
+    // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+    // objc2 marks it unsafe because the framework contract is unchecked.
     let host = unsafe { origin.host() }.to_string();
+    // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+    // objc2 marks it unsafe because the framework contract is unchecked.
     let port = unsafe { origin.port() };
     if scheme.is_empty() && host.is_empty() {
         String::new()

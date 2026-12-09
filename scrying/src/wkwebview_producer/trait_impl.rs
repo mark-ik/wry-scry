@@ -60,6 +60,7 @@ impl WebSurfaceProducer for WkWebViewProducer {
                 ));
             }
             let until = NSDate::dateWithTimeIntervalSinceNow(0.008);
+            // SAFETY: reads an immutable framework string constant that is set at load time.
             let _ = run_loop.runMode_beforeDate(unsafe { NSDefaultRunLoopMode }, &until);
         }
     }
@@ -168,6 +169,8 @@ impl WebSurfaceProducer for WkWebViewProducer {
         self.reset_nav_result()?;
 
         let html_ns = NSString::from_str(html);
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe {
             self.webview().loadHTMLString_baseURL(&html_ns, None);
         }
@@ -192,6 +195,8 @@ impl WebSurfaceProducer for WkWebViewProducer {
         let request = NSURLRequest::requestWithURL(&ns_url);
 
         self.reset_nav_result()?;
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe {
             self.webview().loadRequest(&request);
         }
@@ -311,7 +316,11 @@ impl WebSurfaceProducer for WkWebViewProducer {
             }
             // Apple's completion handler borrows both pointers only for
             // this callback. Neither escapes it.
+            // SAFETY: WebKit passes this object non-null (checked above where it may be nil)
+            // and live for the duration of the completion block.
             let result = unsafe { result.as_ref() };
+            // SAFETY: WebKit passes this object non-null (checked above where it may be nil)
+            // and live for the duration of the completion block.
             let error = unsafe { error.as_ref() };
             let result = match error {
                 Some(error) => Err(error.localizedDescription().to_string()),
@@ -328,6 +337,8 @@ impl WebSurfaceProducer for WkWebViewProducer {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .push_back(WebSurfaceEvent::ScriptCompleted { id, result });
         });
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe {
             self.webview()
                 .evaluateJavaScript_completionHandler(&source, Some(&completion));
@@ -341,6 +352,8 @@ impl WebSurfaceProducer for WkWebViewProducer {
                 "reload must be called on the main thread".into(),
             ));
         }
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe {
             self.webview().reload();
         }
@@ -353,6 +366,8 @@ impl WebSurfaceProducer for WkWebViewProducer {
                 "stop must be called on the main thread".into(),
             ));
         }
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe {
             self.webview().stopLoading();
         }
@@ -365,9 +380,13 @@ impl WebSurfaceProducer for WkWebViewProducer {
                 "go_back must be called on the main thread".into(),
             ));
         }
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         if !unsafe { self.webview().canGoBack() } {
             return Ok(false);
         }
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe {
             self.webview().goBack();
         }
@@ -380,9 +399,13 @@ impl WebSurfaceProducer for WkWebViewProducer {
                 "go_forward must be called on the main thread".into(),
             ));
         }
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         if !unsafe { self.webview().canGoForward() } {
             return Ok(false);
         }
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe {
             self.webview().goForward();
         }
@@ -390,10 +413,14 @@ impl WebSurfaceProducer for WkWebViewProducer {
     }
 
     fn can_go_back(&self) -> bool {
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe { self.webview().canGoBack() }
     }
 
     fn can_go_forward(&self) -> bool {
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe { self.webview().canGoForward() }
     }
 
@@ -420,12 +447,16 @@ impl WebSurfaceProducer for WkWebViewProducer {
             ));
         }
         if let Some(zoom) = settings.zoom_factor {
+            // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+            // on the main thread; the arguments are live Objective-C objects.
             unsafe {
                 self.webview().setPageZoom(zoom);
             }
         }
         if let Some(ua) = settings.user_agent.as_ref() {
             let ua_ns = NSString::from_str(ua);
+            // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+            // on the main thread; the arguments are live Objective-C objects.
             unsafe {
                 self.webview().setCustomUserAgent(Some(&ua_ns));
             }
@@ -435,11 +466,15 @@ impl WebSurfaceProducer for WkWebViewProducer {
             // inspector is enabled via SPI (`_setInspectable:`) which
             // is out of scope; on those OS versions the call is a
             // no-op as far as we're concerned.
+            // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+            // on the main thread; the arguments are live Objective-C objects.
             unsafe {
                 self.webview().setInspectable(devtools);
             }
         }
         if let Some(js) = settings.javascript_enabled {
+            // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+            // on the main thread; the arguments are live Objective-C objects.
             unsafe {
                 let config = self.webview().configuration();
                 let prefs = config.preferences();
@@ -454,6 +489,8 @@ impl WebSurfaceProducer for WkWebViewProducer {
             // `respondsToSelector:` rather than a runtime
             // version check (cheaper, equivalent semantically).
             // The selector is `setInactiveSchedulingPolicy:`.
+            // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+            // on the main thread; the arguments are live Objective-C objects.
             unsafe {
                 use objc2::sel;
                 let config = self.webview().configuration();
@@ -501,6 +538,8 @@ impl WebSurfaceProducer for WkWebViewProducer {
                 "delete window.__scryingSuppressContextMenu;"
             };
             let js_ns = NSString::from_str(js);
+            // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+            // on the main thread; the arguments are live Objective-C objects.
             unsafe {
                 self.webview()
                     .evaluateJavaScript_completionHandler(&js_ns, None);
@@ -527,6 +566,8 @@ impl WebSurfaceProducer for WkWebViewProducer {
             "if (window.chrome && window.chrome.webview && window.chrome.webview._dispatchHostMessage) {{ window.chrome.webview._dispatchHostMessage({js_payload}); }}"
         );
         let js_ns = NSString::from_str(&js_source);
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe {
             self.webview()
                 .evaluateJavaScript_completionHandler(&js_ns, None);

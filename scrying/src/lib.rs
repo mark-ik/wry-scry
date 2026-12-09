@@ -2088,6 +2088,8 @@ mod tests {
     #[test]
     fn default_host_migration_is_explicitly_unsupported() {
         let mut producer = OverlayOnlyProducer::new(probe_webview2(None));
+        // SAFETY: the overlay-only default returns Unsupported without touching the
+        // pointer, which is what this test checks.
         let result = unsafe { producer.reparent_to_hwnd(0x1234usize as *mut _) };
         assert!(matches!(result, Err(WebSurfaceError::Unsupported(_))));
     }

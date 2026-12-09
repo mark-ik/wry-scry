@@ -107,6 +107,7 @@ define_class!(
     unsafe impl WKScriptMessageHandler for ScriptMessageHandler {
         #[unsafe(method(userContentController:didReceiveScriptMessage:))]
         fn did_receive(&self, _ucc: &WKUserContentController, message: &WKScriptMessage) {
+            // SAFETY: WebKit passes `message` live for this delegate call on the main thread.
             let body = unsafe { message.body() };
             // The trait contract is "string messages." JS senders that
             // need to pass structured payloads should `JSON.stringify`
@@ -231,6 +232,8 @@ define_class!(
             _ucc: &WKUserContentController,
             message: &WKScriptMessage,
         ) {
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             let body = unsafe { message.body() };
             let Some(ns_string) = body.downcast_ref::<NSString>() else {
                 return;
@@ -342,6 +345,8 @@ define_class!(
             _ucc: &WKUserContentController,
             message: &WKScriptMessage,
         ) {
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             let body = unsafe { message.body() };
             let Some(ns_string) = body.downcast_ref::<NSString>() else {
                 return;
@@ -461,6 +466,8 @@ define_class!(
             _ucc: &WKUserContentController,
             message: &WKScriptMessage,
         ) {
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             let body = unsafe { message.body() };
             let Some(ns_string) = body.downcast_ref::<NSString>() else {
                 return;

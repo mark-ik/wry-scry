@@ -20,6 +20,8 @@ impl WebView2CompositionProducer {
             x: event.point.0,
             y: event.point.1,
         };
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe {
             self.composition_controller
                 .SendMouseInput(kind, virtual_keys, event.mouse_data as u32, point)
@@ -38,6 +40,8 @@ impl WebView2CompositionProducer {
             .environment
             .cast()
             .map_err(platform("environment cast to ICoreWebView2Environment3"))?;
+        // SAFETY: calls a method on a live COM reference held in this scope; pointer
+        // arguments are live locals or buffers sized for the call.
         let info = unsafe { env3.CreateCoreWebView2PointerInfo() }
             .map_err(platform("CreateCoreWebView2PointerInfo"))?;
 
@@ -52,11 +56,14 @@ impl WebView2CompositionProducer {
             y: event.point.1,
         };
         let mut perf_count: i64 = 0;
+        // SAFETY: writes one i64 into a live local.
         unsafe {
             windows::Win32::System::Performance::QueryPerformanceCounter(&mut perf_count)
                 .map_err(platform("QueryPerformanceCounter"))?;
         }
 
+        // SAFETY: calls a method on a live COM reference held in this scope; pointer
+        // arguments are live locals or buffers sized for the call.
         unsafe {
             info.SetPointerKind(pointer_kind)
                 .map_err(platform("SetPointerKind"))?;
@@ -115,6 +122,8 @@ impl WebView2CompositionProducer {
         }
 
         let event_kind = pointer_event_kind(event.kind);
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe {
             self.composition_controller
                 .SendPointerInput(event_kind, &info)
@@ -139,6 +148,8 @@ impl WebView2CompositionProducer {
             x: point.0,
             y: point.1,
         };
+        // SAFETY: `cc3` is this producer's live composition controller; `effects` comes
+        // from a `&mut u32`, valid for the call.
         unsafe {
             cc3.DragEnter(data_object, key_state, p, effects as *mut u32)
                 .map_err(platform("DragEnter"))
@@ -160,6 +171,8 @@ impl WebView2CompositionProducer {
             x: point.0,
             y: point.1,
         };
+        // SAFETY: `cc3` is this producer's live composition controller; `effects` comes
+        // from a `&mut u32`, valid for the call.
         unsafe {
             cc3.DragOver(key_state, p, effects as *mut u32)
                 .map_err(platform("DragOver"))
@@ -172,6 +185,8 @@ impl WebView2CompositionProducer {
         let cc3: ICoreWebView2CompositionController3 = self.composition_controller.cast().map_err(
             platform("composition_controller cast to ICoreWebView2CompositionController3"),
         )?;
+        // SAFETY: calls a method on a live COM reference held in this scope; pointer
+        // arguments are live locals or buffers sized for the call.
         unsafe { cc3.DragLeave() }.map_err(platform("DragLeave"))
     }
 
@@ -192,6 +207,8 @@ impl WebView2CompositionProducer {
             x: point.0,
             y: point.1,
         };
+        // SAFETY: `cc3` is this producer's live composition controller; `effects` comes
+        // from a `&mut u32`, valid for the call.
         unsafe {
             cc3.Drop(data_object, key_state, p, effects as *mut u32)
                 .map_err(platform("Drop"))
@@ -201,6 +218,8 @@ impl WebView2CompositionProducer {
     /// Move keyboard focus into the WebView2.
     pub fn move_focus(&self, reason: FocusReason) -> Result<(), WebSurfaceError> {
         let reason = focus_reason(reason);
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe {
             self.controller
                 .MoveFocus(reason)
@@ -324,6 +343,8 @@ impl WebView2CompositionProducer {
         wparam: usize,
         lparam: isize,
     ) -> Result<(), WebSurfaceError> {
+        // SAFETY: posts by value to the parent window this producer was bound to; no
+        // pointers cross the queue.
         unsafe {
             PostMessageW(
                 Some(self.parent_hwnd),
@@ -612,6 +633,8 @@ pub(super) fn register_cursor_changed_handler(
     let cc = composition_controller.clone();
     let handler = CursorChangedEventHandler::create(Box::new(move |_, _| {
         let mut hcursor: HCURSOR = HCURSOR::default();
+        // SAFETY: the COM object is live for this call and the out-parameter is a live
+        // local; a returned string is freed by `consume_pwstr`.
         if unsafe { cc.Cursor(&mut hcursor) }.is_ok() {
             let shape = hcursor_to_shape(hcursor);
             if let Ok(mut q) = cursor_queue.lock() {
@@ -621,6 +644,8 @@ pub(super) fn register_cursor_changed_handler(
         Ok(())
     }));
     let mut token = 0i64;
+    // SAFETY: the WebView2 interface is live and owned by this producer on its UI
+    // thread; the handler and the token out-parameter are live locals.
     unsafe {
         composition_controller
             .add_CursorChanged(&handler, &mut token)
@@ -642,6 +667,8 @@ pub(super) fn register_accelerator_key_pressed_handler(
         let mut key_event_lparam = 0i32;
         let mut raw_physical = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
 
+        // SAFETY: WebView2 passes this COM object live for the duration of the callback;
+        // any out-parameter is a live local.
         unsafe {
             args.KeyEventKind(&mut raw_kind)?;
             args.VirtualKey(&mut virtual_key_code)?;
@@ -652,6 +679,8 @@ pub(super) fn register_accelerator_key_pressed_handler(
         let browser_accelerator_key_enabled = args
             .cast::<ICoreWebView2AcceleratorKeyPressedEventArgs2>()
             .ok()
+            // SAFETY: calls a method on a live COM reference held in this scope; pointer
+            // arguments are live locals or buffers sized for the call.
             .map(|args2| unsafe {
                 read_bool_from(|value| args2.IsBrowserAcceleratorKeyEnabled(value))
             });
@@ -680,6 +709,8 @@ pub(super) fn register_accelerator_key_pressed_handler(
         Ok(())
     }));
     let mut token = 0i64;
+    // SAFETY: the WebView2 interface is live and owned by this producer on its UI
+    // thread; the handler and the token out-parameter are live locals.
     unsafe {
         controller
             .add_AcceleratorKeyPressed(&handler, &mut token)
@@ -717,6 +748,7 @@ fn hcursor_to_shape(cursor: HCURSOR) -> CursorShape {
         (IDC_APPSTARTING, CursorShape::Progress),
     ];
     for (id, shape) in pairs {
+        // SAFETY: loads a shared system cursor by id; nothing is freed or written.
         let h = unsafe { LoadCursorW(None, id) };
         if let Ok(h) = h
             && h.0 == cursor.0

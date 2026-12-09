@@ -46,6 +46,8 @@ define_class!(
             _webview: &WKWebView,
             url_scheme_task: &ProtocolObject<dyn WKURLSchemeTask>,
         ) {
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             let request = unsafe { url_scheme_task.request() };
             let url = request.URL();
             let url_str = url
@@ -72,6 +74,8 @@ define_class!(
                     response.body.len(),
                 )
             };
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             unsafe {
                 url_scheme_task.didReceiveResponse(&ns_response);
                 url_scheme_task.didReceiveData(&data);
@@ -95,6 +99,8 @@ define_class!(
 impl SchemeHandler {
     pub(super) fn new(mtm: MainThreadMarker, handler: UrlSchemeHandlerFn) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(handler);
+        // SAFETY: `this` is a freshly allocated instance with its ivars set; NSObject's
+        // init returns it initialized.
         unsafe { msg_send![super(this), init] }
     }
 }

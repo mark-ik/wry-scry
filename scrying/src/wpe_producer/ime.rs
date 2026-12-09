@@ -154,6 +154,8 @@ pub(super) fn install(webview: &glib::Object, nav_state: Rc<RefCell<NavState>>) 
             // `to_string` returns the message text directly.
             let c_str = unsafe { ffi::jsc_value_to_string(raw_value) };
             if !c_str.is_null() {
+                // SAFETY: `c_str` is non-null (checked) and NUL-terminated, and is read before
+                // it is freed.
                 let s = unsafe { std::ffi::CStr::from_ptr(c_str) }
                     .to_string_lossy()
                     .into_owned();

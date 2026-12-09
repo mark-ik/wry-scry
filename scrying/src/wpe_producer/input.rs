@@ -163,6 +163,8 @@ pub(super) unsafe fn dispatch_keyboard(view: *mut ffi::WPEView, ev: &KeyboardInp
     let keycode = ev.virtual_key_code;
     let keyval: u32 = 0;
     let modifiers = modifier_flags(ev.modifiers);
+    // SAFETY: this function's contract requires `view` to be the producer's live
+    // WPEView; the event is built from plain values.
     let evt = unsafe {
         ffi::wpe_event_keyboard_new(
             ty,
@@ -175,6 +177,8 @@ pub(super) unsafe fn dispatch_keyboard(view: *mut ffi::WPEView, ev: &KeyboardInp
         )
     };
     if !evt.is_null() {
+        // SAFETY: `evt` is a non-null event just created for this live view, which
+        // takes it.
         unsafe { ffi::wpe_view_event(view, evt) };
     }
 }
@@ -185,6 +189,8 @@ pub(super) unsafe fn dispatch_mouse(view: *mut ffi::WPEView, ev: &MouseInput) {
     match ev.kind {
         MouseEventKind::Wheel | MouseEventKind::HorizontalWheel => {
             let (dx, dy) = wheel_deltas(ev);
+            // SAFETY: this function's contract requires `view` to be the producer's live
+            // WPEView; the event is built from plain values.
             let evt = unsafe {
                 ffi::wpe_event_scroll_new(
                     view,
@@ -200,10 +206,14 @@ pub(super) unsafe fn dispatch_mouse(view: *mut ffi::WPEView, ev: &MouseInput) {
                 )
             };
             if !evt.is_null() {
+                // SAFETY: `evt` is a non-null event just created for this live view, which
+                // takes it.
                 unsafe { ffi::wpe_view_event(view, evt) };
             }
         },
         MouseEventKind::Move => {
+            // SAFETY: this function's contract requires `view` to be the producer's live
+            // WPEView; the event is built from plain values.
             let evt = unsafe {
                 ffi::wpe_event_pointer_move_new(
                     ffi::WPE_EVENT_POINTER_MOVE,
@@ -218,6 +228,8 @@ pub(super) unsafe fn dispatch_mouse(view: *mut ffi::WPEView, ev: &MouseInput) {
                 )
             };
             if !evt.is_null() {
+                // SAFETY: `evt` is a non-null event just created for this live view, which
+                // takes it.
                 unsafe { ffi::wpe_view_event(view, evt) };
             }
         },
@@ -229,6 +241,8 @@ pub(super) unsafe fn dispatch_mouse(view: *mut ffi::WPEView, ev: &MouseInput) {
                     ffi::WPE_EVENT_POINTER_UP
                 };
                 let press_count = mouse_press_count(kind);
+                // SAFETY: this function's contract requires `view` to be the producer's live
+                // WPEView; the event is built from plain values.
                 let evt = unsafe {
                     ffi::wpe_event_pointer_button_new(
                         ty,
@@ -243,6 +257,8 @@ pub(super) unsafe fn dispatch_mouse(view: *mut ffi::WPEView, ev: &MouseInput) {
                     )
                 };
                 if !evt.is_null() {
+                    // SAFETY: `evt` is a non-null event just created for this live view, which
+                    // takes it.
                     unsafe { ffi::wpe_view_event(view, evt) };
                 }
             }
@@ -288,6 +304,8 @@ pub(super) unsafe fn dispatch_pointer(
             )
         };
         if !evt.is_null() {
+            // SAFETY: `evt` is a non-null event just created for this live view, which
+            // takes it.
             unsafe { ffi::wpe_view_event(view, evt) };
         }
         return Ok(());
@@ -302,6 +320,8 @@ pub(super) unsafe fn dispatch_pointer(
         _ => ffi::WPE_INPUT_SOURCE_MOUSE,
     };
     let evt = if is_move {
+        // SAFETY: this function's contract requires `view` to be the producer's live
+        // WPEView; the event is built from plain values.
         unsafe { ffi::wpe_event_pointer_move_new(ty, view, source, 0, 0, x, y, 0.0, 0.0) }
     } else {
         // Button 1 (left) for Activate/Down; Up uses the same button id.
@@ -311,9 +331,13 @@ pub(super) unsafe fn dispatch_pointer(
         } else {
             0
         };
+        // SAFETY: this function's contract requires `view` to be the producer's live
+        // WPEView; the event is built from plain values.
         unsafe { ffi::wpe_event_pointer_button_new(ty, view, source, 0, 0, 1, x, y, press_count) }
     };
     if !evt.is_null() {
+        // SAFETY: `evt` is a non-null event just created for this live view, which
+        // takes it.
         unsafe { ffi::wpe_view_event(view, evt) };
     }
     Ok(())

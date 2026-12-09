@@ -74,30 +74,50 @@ pub(super) fn ns_cookie_from(cookie: &Cookie) -> Option<Retained<NSHTTPCookie>> 
     let secure_ns = NSString::from_str(if cookie.is_secure { "TRUE" } else { "FALSE" });
 
     let mut keys: Vec<&NSString> = vec![
+        // SAFETY: reads an immutable framework string constant that is set at load time.
         unsafe { NSHTTPCookieName },
+        // SAFETY: reads an immutable framework string constant that is set at load time.
         unsafe { NSHTTPCookieValue },
+        // SAFETY: reads an immutable framework string constant that is set at load time.
         unsafe { NSHTTPCookieDomain },
+        // SAFETY: reads an immutable framework string constant that is set at load time.
         unsafe { NSHTTPCookiePath },
+        // SAFETY: reads an immutable framework string constant that is set at load time.
         unsafe { NSHTTPCookieSecure },
     ];
     // Hold the strong refs alive so the `&AnyObject` slice we pass
     // to `NSDictionary::from_slices` stays valid until the dict is
     // built.
     let mut values: Vec<Retained<AnyObject>> = vec![
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe { Retained::cast_unchecked(name_ns) },
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe { Retained::cast_unchecked(value_ns) },
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe { Retained::cast_unchecked(domain_ns) },
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe { Retained::cast_unchecked(path_ns) },
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe { Retained::cast_unchecked(secure_ns) },
     ];
     if let Some(unix_ts) = cookie.expires_at {
         let date = NSDate::dateWithTimeIntervalSince1970(unix_ts);
+        // SAFETY: reads an immutable framework string constant that is set at load time.
         keys.push(unsafe { NSHTTPCookieExpires });
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         values.push(unsafe { Retained::cast_unchecked(date) });
     }
 
     let value_refs: Vec<&AnyObject> = values.iter().map(|v| &**v).collect();
     let dict = NSDictionary::from_slices(&keys, &value_refs);
+    // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+    // objc2 marks it unsafe because the framework contract is unchecked.
     unsafe { NSHTTPCookie::cookieWithProperties(&dict) }
 }
 

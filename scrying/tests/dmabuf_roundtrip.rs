@@ -211,6 +211,8 @@ fn dmabuf_import_round_trip() {
         return;
     };
 
+    // SAFETY: the descriptors were exported for this test, which owns them and
+    // hands them over once.
     let frame = unsafe {
         DmaBufImage::from_owned_raw_buffers(
             PhysicalSize::new(WIDTH, HEIGHT), WGPU_FORMAT, DRM_FORMAT_ARGB8888,
@@ -278,6 +280,8 @@ fn dmabuf_import_with_signaled_semaphore() {
     };
     eprintln!("exported producer semaphore fd={semaphore_fd}");
 
+    // SAFETY: the descriptors were exported for this test, which owns them and
+    // hands them over once.
     let frame = unsafe {
         DmaBufImage::from_owned_raw_buffers(
             PhysicalSize::new(WIDTH, HEIGHT), WGPU_FORMAT, DRM_FORMAT_ARGB8888,
@@ -320,6 +324,8 @@ fn dmabuf_import_implicit_modifier() {
         return;
     };
 
+    // SAFETY: the descriptors were exported for this test, which owns them and
+    // hands them over once.
     let frame = unsafe {
         DmaBufImage::from_owned_raw_buffers(
             PhysicalSize::new(WIDTH, HEIGHT), WGPU_FORMAT, DRM_FORMAT_ARGB8888,
@@ -369,6 +375,8 @@ fn create_and_signal_exportable_semaphore(
 ) -> Result<i32, SemaphoreSetupError> {
     use wgpu::wgc::api::Vulkan;
 
+    // SAFETY: the HAL device is borrowed only to export a semaphore fd this test
+    // then owns.
     unsafe {
         let hal_device = device.as_hal::<Vulkan>().ok_or_else(|| {
             SemaphoreSetupError::Fail("device.as_hal::<Vulkan>() returned None".into())

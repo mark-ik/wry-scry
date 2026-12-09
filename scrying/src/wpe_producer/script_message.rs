@@ -131,6 +131,8 @@ fn callback_ref(operation: &Rc<ScriptOperation>) -> *mut std::ffi::c_void {
 /// [`callback_ref`] for this exact WebKit request.
 unsafe fn take_callback_ref(user_data: *mut std::ffi::c_void) -> Rc<ScriptOperation> {
     debug_assert!(!user_data.is_null());
+    // SAFETY: this function's contract requires `user_data` to be the matching
+    // `callback_ref` pointer, recovered once.
     unsafe { Rc::from_raw(user_data.cast()) }
 }
 
@@ -208,26 +210,33 @@ unsafe extern "C" fn script_result_trampoline(
             // Inspect its context before stringifying so the portable result
             // keeps the error/success distinction instead of treating an
             // exception's display text as a successful script value.
+            // SAFETY: `value` is the live JSCValue from the finished evaluation.
             let context = unsafe { ffi::jsc_value_get_context(value) };
             let exception = if context.is_null() {
                 std::ptr::null_mut()
             } else {
+                // SAFETY: `context` is non-null (checked) and owned by the live value.
                 unsafe { ffi::jsc_context_get_exception(context) }
             };
             if !exception.is_null() {
+                // SAFETY: `exception` is non-null (checked) and owned by the live context.
                 let message = unsafe { ffi::jsc_exception_get_message(exception) };
                 if message.is_null() {
                     Err("WPE JavaScript evaluation raised an exception".into())
                 } else {
+                    // SAFETY: `message` is non-null (checked) and NUL-terminated.
                     Err(unsafe { std::ffi::CStr::from_ptr(message) }
                         .to_string_lossy()
                         .into_owned())
                 }
             } else {
+                // SAFETY: `value` is the live JSCValue from the finished evaluation.
                 let raw_text = unsafe { ffi::jsc_value_to_string(value) };
                 if raw_text.is_null() {
                     Err("WPE could not stringify the JavaScript result".into())
                 } else {
+                    // SAFETY: `raw_text` is non-null (checked) and NUL-terminated, and is read
+                    // before it is freed.
                     let text = unsafe { std::ffi::CStr::from_ptr(raw_text) }
                         .to_string_lossy()
                         .into_owned();
@@ -328,6 +337,8 @@ pub(super) fn install(
             // `to_string` returns the message text directly.
             let c_str = unsafe { ffi::jsc_value_to_string(raw_value) };
             if !c_str.is_null() {
+                // SAFETY: `c_str` is non-null (checked) and NUL-terminated, and is read before
+                // it is freed.
                 let s = unsafe { std::ffi::CStr::from_ptr(c_str) }
                     .to_string_lossy()
                     .into_owned();

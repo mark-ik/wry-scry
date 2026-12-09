@@ -301,6 +301,8 @@ impl WpeProducer {
         // shared FrameSink) exists. The closure captures a FrameSink clone and
         // the raw view pointer; the connection persists on the underlying
         // GObject for the producer's lifetime (the webview keeps the view alive).
+        // SAFETY: `handles.view` is the producer's live WPEView; `from_glib_none` adds
+        // the wrapper's own reference.
         let view_obj: glib::Object = unsafe {
             glib::translate::from_glib_none(
                 producer.handles.view as *mut glib::gobject_ffi::GObject,
@@ -903,6 +905,7 @@ impl WebSurfaceProducer for WpeProducer {
     fn send_mouse_input(&mut self, event: crate::MouseInput) -> Result<(), WebSurfaceError> {
         #[cfg(feature = "wpe")]
         {
+            // SAFETY: `handles.view` is the live WPEView this producer owns.
             unsafe {
                 super::input::dispatch_mouse(self.handles.view, &event);
             }
@@ -920,6 +923,7 @@ impl WebSurfaceProducer for WpeProducer {
     fn send_pointer_input(&mut self, event: crate::PointerInput) -> Result<(), WebSurfaceError> {
         #[cfg(feature = "wpe")]
         {
+            // SAFETY: `handles.view` is the live WPEView this producer owns.
             unsafe { super::input::dispatch_pointer(self.handles.view, &event) }
         }
         #[cfg(not(feature = "wpe"))]
@@ -970,6 +974,8 @@ impl WebSurfaceProducer for WpeProducer {
             let raw_view: *mut super::ffi::WebKitWebView =
                 ToGlibPtr::<*mut glib::gobject_ffi::GObject>::to_glib_none(&self.handles.webview).0
                     as *mut _;
+            // SAFETY: `raw_view` is the live WebView and `c_script` a NUL-terminated string
+            // that outlives the call; the other arguments are null defaults.
             unsafe {
                 super::ffi::webkit_web_view_evaluate_javascript(
                     raw_view,
@@ -1070,17 +1076,21 @@ mod fd_tests {
     /// end so only the read end is observable.
     fn pipe_fd() -> i32 {
         let mut fds = [0i32; 2];
+        // SAFETY: `fds` is a live two-element array, as pipe expects.
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // SAFETY: closes the write end, which this test owns and does not use again.
         unsafe { libc::close(fds[1]) }; // close write end, keep read end
         fds[0]
     }
 
     /// True iff the fd is still open in this process.
     fn fd_open(fd: i32) -> bool {
+        // SAFETY: F_GETFD only queries the descriptor table.
         unsafe { libc::fcntl(fd, libc::F_GETFD) != -1 }
     }
 
     fn frame_with_fd(fd: i32) -> DmaBufImage {
+        // SAFETY: callers pass a pipe descriptor this test owns and hands over once.
         let fd = unsafe { OwnedFd::from_raw_fd(fd) };
         DmaBufImage::from_owned_buffers(
             dpi::PhysicalSize::new(4, 4),

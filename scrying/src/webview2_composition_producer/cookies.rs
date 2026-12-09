@@ -26,6 +26,8 @@ impl WebView2CompositionProducer {
                 }
                 let payload = match result {
                     Ok(()) => cookie_list
+                        // SAFETY: the helper's only requirement is a live COM object, which this scope
+                        // holds for the call.
                         .map(|list| unsafe { cookies_from_webview2_list(&list) })
                         .transpose()
                         .map(|cookies| cookies.unwrap_or_default())
@@ -43,6 +45,8 @@ impl WebView2CompositionProducer {
             }
         }));
         let url = CoTaskMemPWSTR::from(url);
+        // SAFETY: calls a method on a live COM reference held in this scope; pointer
+        // arguments are live locals or buffers sized for the call.
         unsafe { manager.GetCookies(*url.as_ref().as_pcwstr(), &handler) }
             .map_err(platform("CookieManager.GetCookies"))
     }
@@ -55,6 +59,8 @@ impl WebView2CompositionProducer {
         let handler = GetCookiesCompletedHandler::create(Box::new(move |result, cookie_list| {
             result?;
             if let Some(cookie_list) = cookie_list {
+                // SAFETY: the helper's only requirement is a live COM object, which this scope
+                // holds for the call.
                 match unsafe { cookies_from_webview2_list(&cookie_list) } {
                     Ok(cookies) => {
                         if let Ok(mut pending) = slot.lock() {
@@ -68,6 +74,8 @@ impl WebView2CompositionProducer {
             }
             Ok(())
         }));
+        // SAFETY: calls a method on a live COM reference held in this scope; pointer
+        // arguments are live locals or buffers sized for the call.
         unsafe { manager.GetCookies(PCWSTR::null(), &handler) }
             .map_err(platform("CookieManager.GetCookies"))
     }
@@ -80,7 +88,11 @@ impl WebView2CompositionProducer {
     /// Set / overwrite a cookie in the WebView2 profile's cookie manager.
     pub fn set_cookie(&mut self, cookie: &Cookie) -> Result<(), WebSurfaceError> {
         let manager = self.cookie_manager()?;
+        // SAFETY: calls a method on a live COM reference held in this scope; pointer
+        // arguments are live locals or buffers sized for the call.
         let webview_cookie = unsafe { webview2_cookie_from(&manager, cookie)? };
+        // SAFETY: calls a method on a live COM reference held in this scope; pointer
+        // arguments are live locals or buffers sized for the call.
         unsafe { manager.AddOrUpdateCookie(&webview_cookie) }
             .map_err(platform("CookieManager.AddOrUpdateCookie"))?;
         self.notify_cookie_changed();
@@ -98,6 +110,8 @@ impl WebView2CompositionProducer {
         let name = CoTaskMemPWSTR::from(name);
         let domain = CoTaskMemPWSTR::from(domain);
         let path = CoTaskMemPWSTR::from(path);
+        // SAFETY: calls a method on a live COM reference held in this scope; pointer
+        // arguments are live locals or buffers sized for the call.
         unsafe {
             manager.DeleteCookiesWithDomainAndPath(
                 *name.as_ref().as_pcwstr(),
@@ -141,6 +155,8 @@ impl WebView2CompositionProducer {
             .webview
             .cast()
             .map_err(platform("webview cast to ICoreWebView2_2"))?;
+        // SAFETY: calls a method on a live COM reference held in this scope; pointer
+        // arguments are live locals or buffers sized for the call.
         unsafe { webview2.CookieManager() }.map_err(platform("webview.CookieManager"))
     }
 
@@ -185,23 +201,43 @@ unsafe fn webview2_cookie_string(
     read: unsafe fn(&ICoreWebView2Cookie, *mut PWSTR) -> windows::core::Result<()>,
 ) -> Result<String, WebSurfaceError> {
     let mut value = PWSTR::null();
+    // SAFETY: WebView2 returned this CoTaskMem string to us, and `consume_pwstr`
+    // frees it exactly once.
     unsafe { read(cookie, &mut value) }.map_err(platform("ICoreWebView2Cookie string field"))?;
+    // SAFETY: WebView2 returned this CoTaskMem string to us, and `consume_pwstr`
+    // frees it exactly once.
     Ok(unsafe { consume_pwstr(value) })
 }
 
 unsafe fn cookie_from_webview2(cookie: &ICoreWebView2Cookie) -> Result<Cookie, WebSurfaceError> {
+    // SAFETY: the helper's only requirement is a live COM object, which this scope
+    // holds for the call.
     let name = unsafe { webview2_cookie_string(cookie, ICoreWebView2Cookie::Name)? };
+    // SAFETY: the helper's only requirement is a live COM object, which this scope
+    // holds for the call.
     let value = unsafe { webview2_cookie_string(cookie, ICoreWebView2Cookie::Value)? };
+    // SAFETY: WebView2 passes this COM object live for the duration of the callback;
+    // any out-parameter is a live local.
     let domain = unsafe { webview2_cookie_string(cookie, ICoreWebView2Cookie::Domain)? };
+    // SAFETY: WebView2 passes this COM object live for the duration of the callback;
+    // any out-parameter is a live local.
     let path = unsafe { webview2_cookie_string(cookie, ICoreWebView2Cookie::Path)? };
     let mut expires = 0.0;
+    // SAFETY: WebView2 passes this COM object live for the duration of the callback;
+    // any out-parameter is a live local.
     unsafe { cookie.Expires(&mut expires) }.map_err(platform("ICoreWebView2Cookie.Expires"))?;
     let mut is_session = windows::core::BOOL::default();
+    // SAFETY: WebView2 passes this COM object live for the duration of the callback;
+    // any out-parameter is a live local.
     unsafe { cookie.IsSession(&mut is_session) }
         .map_err(platform("ICoreWebView2Cookie.IsSession"))?;
     let mut is_secure = windows::core::BOOL::default();
+    // SAFETY: WebView2 passes this COM object live for the duration of the callback;
+    // any out-parameter is a live local.
     unsafe { cookie.IsSecure(&mut is_secure) }.map_err(platform("ICoreWebView2Cookie.IsSecure"))?;
     let mut is_http_only = windows::core::BOOL::default();
+    // SAFETY: WebView2 passes this COM object live for the duration of the callback;
+    // any out-parameter is a live local.
     unsafe { cookie.IsHttpOnly(&mut is_http_only) }
         .map_err(platform("ICoreWebView2Cookie.IsHttpOnly"))?;
     Ok(Cookie {
@@ -225,11 +261,17 @@ unsafe fn cookies_from_webview2_list(
     list: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2CookieList,
 ) -> Result<Vec<Cookie>, WebSurfaceError> {
     let mut count = 0;
+    // SAFETY: calls a method on a live COM reference held in this scope; pointer
+    // arguments are live locals or buffers sized for the call.
     unsafe { list.Count(&mut count) }.map_err(platform("ICoreWebView2CookieList.Count"))?;
     let mut cookies = Vec::with_capacity(count as usize);
     for index in 0..count {
+        // SAFETY: the helper's only requirement is a live COM object, which this scope
+        // holds for the call.
         let cookie = unsafe { list.GetValueAtIndex(index) }
             .map_err(platform("ICoreWebView2CookieList.GetValueAtIndex"))?;
+        // SAFETY: the helper's only requirement is a live COM object, which this scope
+        // holds for the call.
         cookies.push(unsafe { cookie_from_webview2(&cookie)? });
     }
     Ok(cookies)
@@ -253,6 +295,8 @@ unsafe fn webview2_cookie_from(
     let value = CoTaskMemPWSTR::from(cookie.value.as_str());
     let domain = CoTaskMemPWSTR::from(cookie.domain.as_str());
     let path = CoTaskMemPWSTR::from(cookie.path.as_str());
+    // SAFETY: calls a method on a live COM reference held in this scope; pointer
+    // arguments are live locals or buffers sized for the call.
     let webview_cookie = unsafe {
         manager.CreateCookie(
             *name.as_ref().as_pcwstr(),
@@ -262,11 +306,17 @@ unsafe fn webview2_cookie_from(
         )
     }
     .map_err(platform("CookieManager.CreateCookie"))?;
+    // SAFETY: WebView2 passes this COM object live for the duration of the callback;
+    // any out-parameter is a live local.
     unsafe { webview_cookie.SetIsSecure(cookie.is_secure) }
         .map_err(platform("ICoreWebView2Cookie.SetIsSecure"))?;
+    // SAFETY: WebView2 passes this COM object live for the duration of the callback;
+    // any out-parameter is a live local.
     unsafe { webview_cookie.SetIsHttpOnly(cookie.is_http_only) }
         .map_err(platform("ICoreWebView2Cookie.SetIsHttpOnly"))?;
     if let Some(expires_at) = cookie.expires_at {
+        // SAFETY: WebView2 passes this COM object live for the duration of the callback;
+        // any out-parameter is a live local.
         unsafe { webview_cookie.SetExpires(expires_at) }
             .map_err(platform("ICoreWebView2Cookie.SetExpires"))?;
     }

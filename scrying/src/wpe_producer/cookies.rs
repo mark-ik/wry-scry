@@ -92,6 +92,7 @@ impl CookieRequestOperation {
         ordered_events: WebSurfaceEventQueue,
     ) -> Rc<Self> {
         debug_assert!(!manager.is_null());
+        // SAFETY: caller guarantees a live non-null manager; `from_glib_none` adds our own ref.
         let manager: glib::Object = unsafe { from_glib_none(manager.cast()) };
         Rc::new(Self {
             manager,
@@ -115,6 +116,7 @@ impl<T> CookieOperation<T> {
     /// pointer for this call. The caller obtains it from the live WebView.
     unsafe fn new(manager: *mut ffi::WebKitCookieManager) -> Rc<Self> {
         debug_assert!(!manager.is_null());
+        // SAFETY: caller guarantees a live non-null manager; `from_glib_none` adds our own ref.
         let manager: glib::Object = unsafe { from_glib_none(manager.cast()) };
         Rc::new(Self {
             manager,
@@ -153,6 +155,7 @@ fn callback_ref<T>(value: &Rc<T>) -> *mut std::ffi::c_void {
 /// and must not have been recovered before.
 unsafe fn take_callback_ref<T>(user_data: *mut std::ffi::c_void) -> Rc<T> {
     debug_assert!(!user_data.is_null());
+    // SAFETY: caller guarantees `user_data` is the matching `callback_ref`, recovered once.
     unsafe { Rc::from_raw(user_data.cast()) }
 }
 
@@ -202,6 +205,7 @@ impl WpeProducer {
         let url = std::ffi::CString::new(url).map_err(|_| {
             WebSurfaceError::Platform("request_cookies_for_url: URL contained interior NUL".into())
         })?;
+        // SAFETY: `cookie_manager()` returns the live manager of this producer's WebView.
         let operation = unsafe {
             CookieRequestOperation::new(self.cookie_manager()?, id, self.web_surface_events.clone())
         };
@@ -227,6 +231,7 @@ impl WpeProducer {
     /// per-URI rather than store-wide. Hosts that need full enumeration
     /// can iterate known origins.
     pub fn request_cookies_for_url(&self, url: &str) -> Result<Vec<Cookie>, WebSurfaceError> {
+        // SAFETY: `cookie_manager()` returns the live manager of this producer's WebView.
         let operation = unsafe { CookieOperation::new(self.cookie_manager()?) };
         let c_url = std::ffi::CString::new(url).map_err(|_| {
             WebSurfaceError::Platform("request_cookies_for_url: URL contained interior NUL".into())
@@ -288,6 +293,7 @@ impl WpeProducer {
                 ));
             }
         }
+        // SAFETY: `cookie_manager()` returns the live manager of this producer's WebView.
         let operation = unsafe { CookieOperation::new(self.cookie_manager()?) };
         // soup3 0.5's `to_glib_none` for `Cookie` takes `&mut self`,
         // matching the precedent — materialize a local mutable cookie.
@@ -387,6 +393,7 @@ unsafe extern "C" fn cookie_get_trampoline(
         *operation.result.borrow_mut() = Some(Err(msg));
         return;
     }
+    // SAFETY: `g_list` is get_cookies_finish's direct result, as `collect_cookies` needs.
     *operation.result.borrow_mut() = Some(Ok(unsafe { collect_cookies(g_list) }));
 }
 
@@ -402,6 +409,7 @@ unsafe extern "C" fn cookie_request_trampoline(
     // this accepted native request; WebKit invokes it exactly once.
     let operation: Rc<CookieRequestOperation> = unsafe { take_callback_ref(user_data) };
     let mut error: *mut glib::ffi::GError = std::ptr::null_mut();
+    // SAFETY: `operation` keeps the manager alive; `result` is ours; `error` is a null local.
     let g_list = unsafe {
         ffi::webkit_cookie_manager_get_cookies_finish(operation.manager(), result, &mut error)
     };
@@ -440,9 +448,11 @@ unsafe fn collect_cookies(g_list: *mut glib::ffi::GList) -> Vec<Cookie> {
         // copying the fields into the portable Cookie value.
         let item = unsafe { (*cur).data as *mut soup::ffi::SoupCookie };
         if !item.is_null() {
+            // SAFETY: `item` is a non-null list SoupCookie; `from_glib_none` copies it first.
             let sc: SoupCookie = unsafe { glib::translate::from_glib_none(item) };
             cookies.push(soup_to_scry(sc));
         }
+        // SAFETY: `cur` is a non-null node of the list this function owns.
         cur = unsafe { (*cur).next };
     }
     // SAFETY: WebKit transfers the list and every SoupCookie to the caller.
@@ -470,6 +480,7 @@ unsafe extern "C" fn cookie_add_trampoline(
     // callback-owned strong reference exactly once.
     let operation: Rc<CookieOperation<()>> = unsafe { take_callback_ref(user_data) };
     let mut error: *mut glib::ffi::GError = std::ptr::null_mut();
+    // SAFETY: `operation` keeps the manager alive; `result` is ours; `error` is a null local.
     let ok = unsafe {
         ffi::webkit_cookie_manager_add_cookie_finish(operation.manager(), result, &mut error)
     };
@@ -486,6 +497,7 @@ unsafe extern "C" fn cookie_delete_trampoline(
     // callback-owned strong reference exactly once.
     let operation: Rc<CookieOperation<()>> = unsafe { take_callback_ref(user_data) };
     let mut error: *mut glib::ffi::GError = std::ptr::null_mut();
+    // SAFETY: `operation` keeps the manager alive; `result` is ours; `error` is a null local.
     let ok = unsafe {
         ffi::webkit_cookie_manager_delete_cookie_finish(operation.manager(), result, &mut error)
     };
@@ -541,6 +553,7 @@ mod tests {
         drop(state);
         assert_eq!(drops.get(), 0);
 
+        // SAFETY: `user_data` came from `callback_ref` above and is recovered once.
         let callback_state: Rc<DropProbe> = unsafe { super::take_callback_ref(user_data) };
         drop(callback_state);
         assert_eq!(drops.get(), 1);

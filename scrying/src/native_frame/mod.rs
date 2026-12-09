@@ -228,6 +228,8 @@ impl Dx12SharedTexture {
             return None;
         }
         use std::os::windows::io::{FromRawHandle, OwnedHandle};
+        // SAFETY: non-null (checked above), and this function's contract gives the
+        // caller's single close obligation to Scry.
         let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
         Some(Self::from_owned_handle(
             size,
@@ -331,6 +333,8 @@ impl MetalTextureRef {
         signal_value: u64,
         raw_metal_texture: *mut std::ffi::c_void,
     ) -> Option<Self> {
+        // SAFETY: this function's contract requires a non-null `MTLTexture *` with a
+        // retain the caller hands over.
         let raw_metal_texture = unsafe {
             objc2::rc::Retained::from_raw(
                 raw_metal_texture
@@ -489,11 +493,16 @@ impl DmaBufImage {
             .into_iter()
             .map(|fd| {
                 custody.disarm(fd);
+                // SAFETY: this function's contract gives the caller's descriptors to Scry; they
+                // were checked non-negative and distinct above, and custody is disarmed
+                // first so each is owned once.
                 unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) }
             })
             .collect();
         let semaphore = semaphore_fd.map(|fd| {
             custody.disarm(fd);
+            // SAFETY: this function's contract gives the caller's descriptor to Scry; it was
+            // checked non-negative and distinct above, and custody is disarmed first.
             unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) }
         });
         Self::from_owned_buffers(
@@ -611,6 +620,8 @@ impl RawFdCustody {
 impl Drop for RawFdCustody {
     fn drop(&mut self) {
         for raw_fd in &self.raw_fds {
+            // SAFETY: custody holds only descriptors not yet moved into an `OwnedFd`, each
+            // once, so each is closed once.
             unsafe { libc::close(*raw_fd) };
         }
     }
@@ -1118,6 +1129,7 @@ fn import_metal_texture_ref(
 }
 
 fn detect_backend(device: &wgpu::Device) -> InteropBackend {
+    // SAFETY: `as_hal` is only probed for `is_some()`; no HAL object escapes.
     unsafe {
         #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
         if device.as_hal::<wgpu::wgc::api::Vulkan>().is_some() {
@@ -1164,8 +1176,11 @@ mod tests {
 
         let _fd_lock = crate::lock_fd_table();
         let mut fds = [0; 2];
+        // SAFETY: `fds` is a live two-element array, as pipe expects.
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // SAFETY: closes the write end, which this test owns and does not use again.
         unsafe { libc::close(fds[1]) };
+        // SAFETY: the read end is owned by this test and handed over once.
         let buffer = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[0]) };
         let frame = NativeFrame::DmaBufImage(
             DmaBufImage::from_owned_buffers(

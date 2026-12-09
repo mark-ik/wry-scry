@@ -523,7 +523,7 @@ impl crate::WebSurfaceProducer for WebView2CompositionProducer {
         &mut self,
         parent_hwnd: *mut std::ffi::c_void,
     ) -> Result<(), WebSurfaceError> {
-        // Safety: upheld by the trait method's safety contract.
+        // SAFETY: upheld by the trait method's safety contract.
         unsafe { WebView2CompositionProducer::reparent_to_hwnd(self, parent_hwnd) }
     }
 
@@ -680,6 +680,8 @@ fn add_script_to_execute_on_document_created_blocking(
 ) -> Result<(), WebSurfaceError> {
     let webview = webview.clone();
     AddScriptToExecuteOnDocumentCreatedCompletedHandler::wait_for_async_operation(
+        // SAFETY: calls a method on a live COM reference held in this scope; pointer
+        // arguments are live locals or buffers sized for the call.
         Box::new(move |handler| unsafe {
             let script = CoTaskMemPWSTR::from(script.as_str());
             webview
@@ -696,6 +698,8 @@ fn add_script_to_execute_on_document_created_blocking(
 fn pump_messages_for(duration: Duration) {
     let deadline = Instant::now() + duration;
     while Instant::now() < deadline {
+        // SAFETY: drains this thread's own message queue into a local MSG; WebView2's
+        // callbacks run on this thread, which owns the controller.
         unsafe {
             let mut message = MSG::default();
             let mut drained = 0;
@@ -720,6 +724,8 @@ fn pump_until(timeout: Duration, rx: &mpsc::Receiver<()>) -> Result<(), ()> {
         if Instant::now() >= deadline {
             return Err(());
         }
+        // SAFETY: drains this thread's own message queue into a local MSG; WebView2's
+        // callbacks run on this thread, which owns the controller.
         unsafe {
             let mut message = MSG::default();
             let mut drained = 0;
@@ -743,11 +749,15 @@ fn platform<E: std::fmt::Display>(context: &'static str) -> impl FnOnce(E) -> We
 }
 
 fn stream_to_bytes(stream: &IStream) -> windows::core::Result<Vec<u8>> {
+    // SAFETY: calls a method on a live COM reference held in this scope; pointer
+    // arguments are live locals or buffers sized for the call.
     unsafe { stream.Seek(0, STREAM_SEEK_SET, None)? };
     let mut bytes = Vec::new();
     loop {
         let mut chunk = [0u8; 8192];
         let mut read = 0u32;
+        // SAFETY: `stream` is a live IStream; the pointer and length describe a local
+        // buffer, and the byte count out-parameter is a live local.
         unsafe {
             stream
                 .Read(
@@ -771,6 +781,8 @@ where
 {
     let mut value = PWSTR::null();
     if read(&mut value).is_ok() {
+        // SAFETY: WebView2 returned this CoTaskMem string to us, and `consume_pwstr`
+        // frees it exactly once.
         unsafe { consume_pwstr(value) }
     } else {
         String::new()
@@ -789,7 +801,11 @@ unsafe fn consume_pwstr(p: PWSTR) -> String {
     if p.is_null() {
         return String::new();
     }
+    // SAFETY: this function's contract requires `p` to be a valid NUL-terminated
+    // CoTaskMem string from WebView2.
     let s = unsafe { p.to_string() }.unwrap_or_default();
+    // SAFETY: `p` is a non-null CoTaskMem string WebView2 handed over (this
+    // function's contract); it is freed once here and not used after.
     unsafe { CoTaskMemFree(Some(p.0 as *const _)) };
     s
 }

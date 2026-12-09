@@ -48,12 +48,16 @@ impl WkWebViewProducer {
         let slot = Arc::clone(&self.pending_snapshot);
         let block = RcBlock::new(move |image: *mut NSImage, err: *mut NSError| {
             let result = if !err.is_null() {
+                // SAFETY: WebKit passes this object non-null (checked above where it may be nil)
+                // and live for the duration of the completion block.
                 PendingSnapshot::Failed(unsafe { (*err).localizedDescription().to_string() })
             } else if let Some(non_null) = NonNull::new(image) {
                 // WKWebView invokes this completion on the main thread. Copy
                 // the image's TIFF data while the callback still owns its +0
                 // NSImage borrow, so the cross-thread result slot contains
                 // plain bytes rather than an AppKit object.
+                // SAFETY: WebKit passes this object non-null (checked above where it may be nil)
+                // and live for the duration of the completion block.
                 let image = unsafe { non_null.as_ref() };
                 match image.TIFFRepresentation() {
                     Some(data) => PendingSnapshot::Tiff(data.to_vec()),
@@ -69,7 +73,11 @@ impl WkWebViewProducer {
             }
         });
 
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         let snapshot_config = unsafe { WKSnapshotConfiguration::new(mtm) };
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe {
             self.webview()
                 .takeSnapshotWithConfiguration_completionHandler(Some(&snapshot_config), &block);
@@ -161,9 +169,13 @@ impl WkWebViewProducer {
                 let result = if !err.is_null() {
                     SnapshotResult {
                         image: None,
+                        // SAFETY: WebKit passes this object non-null (checked above where it may be nil)
+                        // and live for the duration of the completion block.
                         error: Some(unsafe { (*err).localizedDescription().to_string() }),
                     }
                 } else if let Some(non_null) = NonNull::new(image) {
+                    // SAFETY: WebKit passes the snapshot at +0 and live for this block; it is
+                    // non-null here, and the retain adds an owned reference.
                     let retained = unsafe { Retained::retain(non_null.as_ptr()) };
                     SnapshotResult {
                         image: retained,
@@ -179,7 +191,11 @@ impl WkWebViewProducer {
                     *s = Some(result);
                 }
             });
+            // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+            // on the main thread; the arguments are live Objective-C objects.
             let snapshot_config = unsafe { WKSnapshotConfiguration::new(mtm) };
+            // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+            // on the main thread; the arguments are live Objective-C objects.
             unsafe {
                 self.webview()
                     .takeSnapshotWithConfiguration_completionHandler(

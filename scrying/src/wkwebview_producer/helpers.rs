@@ -236,6 +236,7 @@ pub(super) fn pump_until<T>(
             return Err(());
         }
         let until = NSDate::dateWithTimeIntervalSinceNow(0.016);
+        // SAFETY: reads an immutable framework string constant that is set at load time.
         let _ = run_loop.runMode_beforeDate(unsafe { NSDefaultRunLoopMode }, &until);
     }
 }

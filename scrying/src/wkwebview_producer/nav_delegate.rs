@@ -81,6 +81,8 @@ pub(super) struct NavDelegateIvars {
 /// back to the empty string if WebKit hasn't populated `URL` yet
 /// (e.g. inline-HTML loads with no `baseURL`).
 pub(super) fn webview_url_string(web_view: &WKWebView) -> String {
+    // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+    // objc2 marks it unsafe because the framework contract is unchecked.
     unsafe { web_view.URL() }
         .and_then(|url| url.absoluteString())
         .map(|s| s.to_string())
@@ -194,6 +196,8 @@ define_class!(
             navigation_response: &WKNavigationResponse,
             decision_handler: &block2::DynBlock<dyn Fn(WKNavigationResponsePolicy)>,
         ) {
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             let can_show = unsafe { navigation_response.canShowMIMEType() };
             let policy = if can_show {
                 WKNavigationResponsePolicy::Allow
@@ -214,6 +218,8 @@ define_class!(
             _response: &WKNavigationResponse,
             download: &WKDownload,
         ) {
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             unsafe {
                 download.setDelegate(Some(ProtocolObject::from_ref(
                     &*self.ivars().download_handler,
@@ -230,6 +236,8 @@ define_class!(
             _action: &WKNavigationAction,
             download: &WKDownload,
         ) {
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             unsafe {
                 download.setDelegate(Some(ProtocolObject::from_ref(
                     &*self.ivars().download_handler,
@@ -399,6 +407,8 @@ pub(super) fn read_protection_space(
     // before sending. `respondsToSelector:` walks Apple's normal
     // forwarding chain, so a `true` here promises the message-send
     // will reach an IMP.
+    // SAFETY: `challenge` is a live object from WebKit and `sel` a valid selector;
+    // respondsToSelector: only queries.
     let responds: bool = unsafe { msg_send![challenge, respondsToSelector: sel] };
     if !responds {
         return None;
@@ -416,6 +426,8 @@ pub(super) fn read_protection_space(
     // argument is the generic `id` type.
     let imp: Imp = unsafe { std::mem::transmute(ffi::objc_msgSend as *const ()) };
     let receiver = challenge as *const NSURLAuthenticationChallenge as *const AnyObject;
+    // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+    // objc2 marks it unsafe because the framework contract is unchecked.
     let raw = unsafe { imp(receiver, sel) };
 
     let non_null = NonNull::new(raw)?;

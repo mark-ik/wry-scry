@@ -64,6 +64,8 @@ impl WkWebViewProducer {
         let ns_url = NSURL::URLWithString(&url_ns)
             .ok_or_else(|| WebSurfaceError::Platform(format!("could not parse URL: {url}")))?;
         let request = NSURLRequest::requestWithURL(&ns_url);
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe { self.webview().loadRequest(&request) };
         Ok(())
     }
@@ -104,6 +106,8 @@ impl WkWebViewProducer {
             ));
         }
         let html_ns = NSString::from_str(html);
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe { self.webview().loadHTMLString_baseURL(&html_ns, base_url) };
         Ok(())
     }
@@ -123,6 +127,8 @@ impl WkWebViewProducer {
             WebSurfaceError::Platform("find_in_page must be called on the main thread".into())
         })?;
         let query_ns = NSString::from_str(query);
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         let config = unsafe {
             let cfg = WKFindConfiguration::new(mtm);
             cfg.setBackwards(options.backwards);
@@ -132,11 +138,15 @@ impl WkWebViewProducer {
         };
         let slot = Arc::clone(&self.pending_find);
         let block = RcBlock::new(move |result: NonNull<WKFindResult>| {
+            // SAFETY: WebKit passes this object non-null (checked above where it may be nil)
+            // and live for the duration of the completion block.
             let matched = unsafe { result.as_ref().matchFound() };
             if let Ok(mut s) = slot.lock() {
                 *s = Some(matched);
             }
         });
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe {
             self.webview()
                 .findString_withConfiguration_completionHandler(&query_ns, Some(&config), &block);
@@ -159,14 +169,20 @@ impl WkWebViewProducer {
         let mtm = MainThreadMarker::new().ok_or_else(|| {
             WebSurfaceError::Platform("request_pdf must be called on the main thread".into())
         })?;
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         let pdf_config = unsafe { WKPDFConfiguration::new(mtm) };
         let slot = Arc::clone(&self.pending_pdf);
         let block = RcBlock::new(move |data: *mut NSData, err: *mut NSError| {
             let result = if !err.is_null() {
+                // SAFETY: WebKit passes this object non-null (checked above where it may be nil)
+                // and live for the duration of the completion block.
                 Err(unsafe { (*err).localizedDescription().to_string() })
             } else if data.is_null() {
                 Err("PDF completion handler returned null data with no error".into())
             } else {
+                // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+                // objc2 marks it unsafe because the framework contract is unchecked.
                 let data: &NSData = unsafe { &*data };
                 Ok(data.to_vec())
             };
@@ -174,6 +190,8 @@ impl WkWebViewProducer {
                 *s = Some(result);
             }
         });
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe {
             self.webview()
                 .createPDFWithConfiguration_completionHandler(Some(&pdf_config), &block);
@@ -365,11 +383,15 @@ impl WkWebViewProducer {
             // doesn't outlive the borrow because WebKit's internal
             // ref-keeping is what matters past this call.
             let download_ref = unsafe { download.as_ref() };
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             unsafe {
                 download_ref.setDelegate(Some(ProtocolObject::from_ref(&*delegate.0)));
             }
         });
 
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe {
             self.webview()
                 .startDownloadUsingRequest_completionHandler(&request, &block);
@@ -468,6 +490,8 @@ impl WkWebViewProducer {
             // retaining extends the lifetime to match our
             // registry entry.
             let download_ref = unsafe { download.as_ref() };
+            // SAFETY: the pointer comes from a live reference, so it is non-null and the
+            // retain adds an owned reference.
             let download_strong = unsafe { Retained::retain(NonNull::from(download_ref).as_ptr()) }
                 .expect("Retained::retain on resumed WKDownload returned None");
 
@@ -494,11 +518,15 @@ impl WkWebViewProducer {
                 );
             }
 
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             unsafe {
                 download_ref.setDelegate(Some(ProtocolObject::from_ref(&*bundle.delegate)));
             }
         });
 
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe {
             self.webview()
                 .resumeDownloadFromResumeData_completionHandler(&ns_data, &block);
@@ -566,6 +594,8 @@ impl WkWebViewProducer {
             let resume_bytes = if resume_data.is_null() {
                 None
             } else {
+                // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+                // objc2 marks it unsafe because the framework contract is unchecked.
                 let data: &NSData = unsafe { &*resume_data };
                 let v = data.to_vec();
                 if v.is_empty() { None } else { Some(v) }
@@ -578,6 +608,8 @@ impl WkWebViewProducer {
                 });
             }
         });
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe { download.cancel(Some(&block)) };
         Ok(true)
     }
@@ -594,9 +626,13 @@ impl WkWebViewProducer {
                 "request_all_cookies must be called on the main thread".into(),
             ));
         }
+        // SAFETY: WebKit passes this object non-null (checked above where it may be nil)
+        // and live for the duration of the completion block.
         let store = unsafe { self.cookie_store() };
         let slot = Arc::clone(&self.pending_cookies);
         let block = RcBlock::new(move |array_ptr: NonNull<NSArray<NSHTTPCookie>>| {
+            // SAFETY: WebKit passes this object non-null (checked above where it may be nil)
+            // and live for the duration of the completion block.
             let array = unsafe { array_ptr.as_ref() };
             let mut out = Vec::with_capacity(array.count());
             for i in 0..array.count() {
@@ -607,6 +643,8 @@ impl WkWebViewProducer {
                 *s = Some(out);
             }
         });
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe { store.getAllCookies(&block) };
         Ok(())
     }
@@ -642,7 +680,10 @@ impl WkWebViewProducer {
                 "could not construct NSHTTPCookie — required field (name/value/domain/path) was rejected by the cookie parser".into(),
             )
         })?;
+        // SAFETY: `cookie_store` only reads the live configuration on the main thread.
         let store = unsafe { self.cookie_store() };
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe { store.setCookie_completionHandler(&ns_cookie, None) };
         Ok(())
     }
@@ -676,7 +717,10 @@ impl WkWebViewProducer {
         let ns_cookie = ns_cookie_from(&placeholder).ok_or_else(|| {
             WebSurfaceError::Platform("could not construct NSHTTPCookie for deletion".into())
         })?;
+        // SAFETY: `cookie_store` only reads the live configuration on the main thread.
         let store = unsafe { self.cookie_store() };
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe { store.deleteCookie_completionHandler(&ns_cookie, None) };
         Ok(())
     }
@@ -747,15 +791,21 @@ impl WkWebViewProducer {
                 "compile_and_apply_content_rule_list must be called on the main thread".into(),
             )
         })?;
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         let store = unsafe { WKContentRuleListStore::defaultStore(mtm) }.ok_or_else(|| {
             WebSurfaceError::Platform("WKContentRuleListStore::defaultStore returned nil".into())
         })?;
         let identifier_owned = identifier.to_string();
         let identifier_ns = NSString::from_str(identifier);
         let json_ns = NSString::from_str(encoded_json);
+        // SAFETY: WebKit passes this object non-null (checked above where it may be nil)
+        // and live for the duration of the completion block.
         let ucc = unsafe { self.webview().configuration().userContentController() };
         let block = RcBlock::new(move |list: *mut WKContentRuleList, err: *mut NSError| {
             if !err.is_null() {
+                // SAFETY: WebKit passes this object non-null (checked above where it may be nil)
+                // and live for the duration of the completion block.
                 let msg = unsafe { (*err).localizedDescription() }.to_string();
                 eprintln!(
                     "scrying: WKContentRuleList compile failed for {identifier_owned:?}: {msg}"
@@ -779,8 +829,12 @@ impl WkWebViewProducer {
                 );
                 return;
             };
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             unsafe { ucc.addContentRuleList(&retained) };
         });
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe {
             store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
                 Some(&identifier_ns),
@@ -848,6 +902,8 @@ impl WkWebViewProducer {
             ));
         }
         let info = objc2_app_kit::NSPrintInfo::sharedPrintInfo();
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         let op = unsafe { self.webview().printOperationWithPrintInfo(&info) };
         Ok(op.runOperation())
     }
@@ -864,7 +920,11 @@ impl WkWebViewProducer {
                 "clear_all_content_rule_lists must be called on the main thread".into(),
             ));
         }
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         let ucc = unsafe { self.webview().configuration().userContentController() };
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe { ucc.removeAllContentRuleLists() };
         Ok(())
     }
@@ -899,12 +959,16 @@ impl WkWebViewProducer {
     /// to WebKit; treat it as opaque bytes.
     pub fn serialize_interaction_state(&self) -> Option<Vec<u8>> {
         MainThreadMarker::new()?;
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         let state = unsafe { self.webview().interactionState() }?;
         // The deprecated archiver pair (no `requiringSecureCoding`)
         // round-trips correctly for the WebKit-internal types in
         // the interaction state. The modern path requires
         // class-allowlist work that's brittle for opaque blobs.
         #[allow(deprecated)]
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         let data = unsafe { NSKeyedArchiver::archivedDataWithRootObject(&state) };
         Some(data.to_vec())
     }
@@ -919,14 +983,20 @@ impl WkWebViewProducer {
                 "restore_interaction_state must be called on the main thread".into(),
             ));
         }
+        // SAFETY: the pointer and length describe `bytes`, which NSData copies.
         let data = unsafe { NSData::dataWithBytes_length(bytes.as_ptr() as *mut _, bytes.len()) };
         #[allow(deprecated)]
+        // SAFETY: the data object is live. This is the non-secure unarchiver: it will
+        // instantiate any NSCoding class named in `bytes`, so the blob must come
+        // from a trusted source (see the method docs).
         let obj = unsafe { NSKeyedUnarchiver::unarchiveObjectWithData(&data) }
             .ok_or_else(|| {
                 WebSurfaceError::Platform(
                     "could not unarchive interaction state — blob may be corrupt or from an incompatible WebKit version".into(),
                 )
             })?;
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe { self.webview().setInteractionState(Some(&*obj)) };
         Ok(())
     }
@@ -937,6 +1007,8 @@ impl WkWebViewProducer {
     /// underlying store) and we don't cache it on the producer to
     /// avoid lifetime entanglement.
     unsafe fn cookie_store(&self) -> Retained<WKHTTPCookieStore> {
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe {
             let config = self.webview().configuration();
             let data_store = config.websiteDataStore();

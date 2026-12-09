@@ -130,6 +130,7 @@ pub(super) struct DownloadRegistry {
 // otherwise rejects); the `Mutex` doubles as a poison-detection
 // barrier without ever resolving cross-thread contention.
 unsafe impl Send for DownloadRegistry {}
+// SAFETY: same single-thread argument as the Send impl above.
 unsafe impl Sync for DownloadRegistry {}
 
 /// Atomic ID allocator handed to the delegate so each new download
@@ -477,6 +478,8 @@ define_class!(
             // host-side credential lookup. Empty when the download
             // has no original request (defensive fallback for
             // post-promotion redirected flows).
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             let url = unsafe {
                 download
                     .originalRequest()
@@ -565,6 +568,8 @@ impl DownloadHandler {
             host_handler,
             auth_handler,
         });
+        // SAFETY: `this` is a freshly allocated instance with its ivars set; NSObject's
+        // init returns it initialized.
         unsafe { msg_send![super(this), init] }
     }
 }

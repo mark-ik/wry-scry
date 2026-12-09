@@ -12,6 +12,8 @@ impl WebView2CompositionProducer {
         if self.pending_snapshot.is_some() {
             return Ok(());
         }
+        // SAFETY: a null HGLOBAL asks for a fresh stream-owned allocation; the returned
+        // IStream is an owned COM reference.
         let stream: IStream = unsafe { CreateStreamOnHGlobal(HGLOBAL::default(), true) }
             .map_err(platform("CreateStreamOnHGlobal"))?;
         let (tx, rx) = mpsc::channel::<windows::core::Result<()>>();
@@ -20,6 +22,8 @@ impl WebView2CompositionProducer {
                 let _ = tx.send(result);
                 Ok(())
             }));
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe {
             self.webview.CapturePreview(
                 COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,

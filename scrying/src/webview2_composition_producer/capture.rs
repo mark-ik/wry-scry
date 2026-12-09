@@ -10,6 +10,8 @@ mod snapshot;
 
 impl WebView2CompositionProducer {
     pub fn capture_snapshot_png(&self) -> Result<Vec<u8>, WebSurfaceError> {
+        // SAFETY: a null HGLOBAL asks for a fresh stream-owned allocation; the returned
+        // IStream is an owned COM reference.
         let stream: IStream = unsafe { CreateStreamOnHGlobal(HGLOBAL::default(), true) }
             .map_err(platform("CreateStreamOnHGlobal"))?;
         let (tx, rx) = mpsc::channel::<windows::core::Result<()>>();
@@ -19,6 +21,8 @@ impl WebView2CompositionProducer {
                 Ok(())
             },
         ));
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe {
             self.webview
                 .CapturePreview(
@@ -107,6 +111,8 @@ impl WebView2CompositionProducer {
         self.webview_visual
             .SetSize(visual_size)
             .map_err(platform("webview_visual.SetSize"))?;
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe {
             self.controller
                 .SetBounds(RECT {
@@ -277,6 +283,8 @@ impl WebView2CompositionProducer {
             .map_err(platform(
                 "IDirect3DSurface cast to IDirect3DDxgiInterfaceAccess",
             ))?;
+        // SAFETY: `access` is a live Direct3D surface interface from the frame pool; the
+        // returned texture is an owned COM reference.
         let texture = unsafe { access.GetInterface::<ID3D11Texture2D>() }
             .map_err(platform("GetInterface<ID3D11Texture2D>"))?;
         let raw_texture = Interface::as_raw(&texture);
@@ -405,6 +413,8 @@ impl WebView2CompositionProducer {
 }
 
 fn read_snapshot_stream(stream: &IStream) -> Result<Vec<u8>, WebSurfaceError> {
+    // SAFETY: `stream` was created on an HGLOBAL by CreateStreamOnHGlobal; the lock
+    // is held only while copying `size` bytes out and released after.
     unsafe {
         let hglobal = GetHGlobalFromStream(stream).map_err(platform("GetHGlobalFromStream"))?;
         let size = GlobalSize(hglobal);

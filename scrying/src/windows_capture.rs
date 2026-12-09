@@ -121,6 +121,8 @@ impl D3D11FenceSignaler {
             ));
         }
         let mut fence: Option<ID3D11Fence> = None;
+        // SAFETY: `shared_handle` is non-null (checked above) and names a shareable
+        // fence from the caller; the fence out-parameter is a live local.
         unsafe {
             device5
                 .OpenSharedFence(HANDLE(shared_handle), &mut fence)
@@ -143,6 +145,8 @@ impl D3D11FenceSignaler {
 
     fn signal(&self, ctx4: &ID3D11DeviceContext4) -> Result<u64, WebSurfaceError> {
         let value = self.next_value.fetch_add(1, Ordering::SeqCst) + 1;
+        // SAFETY: `ctx4` and `self.fence` are live COM references; Signal enqueues the
+        // value on the context's GPU timeline.
         unsafe {
             ctx4.Signal(&self.fence, value).map_err(|error| {
                 WebSurfaceError::Platform(format!(
@@ -259,6 +263,8 @@ impl D3D11SharedTextureFactory {
         };
 
         let mut texture = None;
+        // SAFETY: `desc` is a live local descriptor and no initial data is passed; the
+        // texture out-parameter is a live local.
         unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut texture)) }.map_err(
             |error| WebSurfaceError::Platform(format!("CreateTexture2D failed: {error}")),
         )?;
@@ -279,6 +285,8 @@ impl D3D11SharedTextureFactory {
             WebSurfaceError::Platform(format!("ID3D11Device cast to IDXGIDevice failed: {error}"))
         })?;
         let inspectable =
+            // SAFETY: `dxgi_device` is a live COM reference for the call; the returned
+            // inspectable is an owned reference.
             unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi_device) }.map_err(|error| {
                 WebSurfaceError::Platform(format!(
                     "CreateDirect3D11DeviceFromDXGIDevice failed: {error}"
@@ -343,6 +351,8 @@ impl D3D11SharedTextureFactory {
         // else) is somehow holding key 0, we surface a clean error instead
         // of wedging the producer thread forever.
         const ACQUIRE_TIMEOUT_MS: u32 = 500;
+        // SAFETY: `target_mutex` is the shared texture's live keyed mutex; the timeout
+        // bounds the wait.
         let acquire_hr = unsafe { target_mutex.AcquireSync(0, ACQUIRE_TIMEOUT_MS) };
         if let Err(error) = acquire_hr {
             return Err(WebSurfaceError::Platform(format!(
@@ -351,6 +361,8 @@ impl D3D11SharedTextureFactory {
         }
 
         let copy_result = with_borrowed_d3d11_texture(capture.raw_d3d11_texture, |source| {
+            // SAFETY: `target` and `source` are live D3D11 textures on this context, with
+            // matching size and format.
             unsafe {
                 self.context.CopyResource(target, source);
             }
@@ -361,6 +373,7 @@ impl D3D11SharedTextureFactory {
         // and handing the shared NT handle to the D3D12 consumer.
         let sync_result = self.flush_and_wait_for_gpu();
 
+        // SAFETY: releases the key 0 acquired above on the same live keyed mutex.
         let release_result = unsafe { target_mutex.ReleaseSync(0) }.map_err(|error| {
             WebSurfaceError::Platform(format!("ReleaseSync(0) on shared dest failed: {error}"))
         });
@@ -378,6 +391,8 @@ impl D3D11SharedTextureFactory {
         fence_mode: &FenceMode,
     ) -> Result<u64, WebSurfaceError> {
         with_borrowed_d3d11_texture(capture.raw_d3d11_texture, |source| {
+            // SAFETY: `target` and `source` are live D3D11 textures on this context, with
+            // matching size and format.
             unsafe {
                 self.context.CopyResource(target, source);
             }
@@ -388,12 +403,15 @@ impl D3D11SharedTextureFactory {
         // becomes visible to the consumer's `ID3D12CommandQueue::Wait` only
         // after the GPU drains the copy.
         let value = fence_mode.signaler.signal(&fence_mode.context4)?;
+        // SAFETY: `self.context` is the live immediate context owned by this factory.
         unsafe { self.context.Flush() };
         Ok(value)
     }
 
     fn flush_and_wait_for_gpu(&self) -> Result<(), WebSurfaceError> {
         let mut query = None;
+        // SAFETY: the query descriptor is a live local and the query out-parameter is a
+        // live local.
         unsafe {
             self.device
                 .CreateQuery(
@@ -413,6 +431,8 @@ impl D3D11SharedTextureFactory {
             WebSurfaceError::Platform("CreateQuery returned no query".to_string())
         })?;
 
+        // SAFETY: `query` was just created on this device; End and Flush use the live
+        // immediate context.
         unsafe {
             self.context.End(&query);
             self.context.Flush();
@@ -422,6 +442,8 @@ impl D3D11SharedTextureFactory {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         loop {
             let mut data: u32 = 0;
+            // SAFETY: the data pointer and size describe a live local u32, as
+            // D3D11_QUERY_EVENT expects.
             let result = unsafe {
                 self.context.GetData(
                     &query,
@@ -449,6 +471,8 @@ fn create_d3d11_hardware_device() -> Result<(ID3D11Device, ID3D11DeviceContext),
     let mut feature_level = D3D_FEATURE_LEVEL::default();
     let feature_levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
 
+    // SAFETY: creates a device with a live local feature-level list; the device,
+    // feature level and context out-parameters are live locals.
     unsafe {
         D3D11CreateDevice(
             None,
@@ -568,6 +592,7 @@ pub unsafe fn capture_visual_frame_once(
     visual: *mut std::ffi::c_void,
     timeout: std::time::Duration,
 ) -> Result<CapturedWindowFrame, WebSurfaceError> {
+    // SAFETY: forwarded from this fn's `# Safety` contract.
     unsafe { capture_visual_frame_once_after_start(visual, timeout, || Ok(())) }
 }
 
@@ -731,6 +756,8 @@ fn capture_graphics_item_frame_once_after_start(
                 "IDirect3DSurface cast to IDirect3DDxgiInterfaceAccess failed: {error}"
             ))
         })?;
+    // SAFETY: `access` is a live Direct3D surface interface from the frame pool; the
+    // returned texture is an owned COM reference.
     let texture = unsafe { access.GetInterface::<ID3D11Texture2D>() }.map_err(|error| {
         WebSurfaceError::Platform(format!(
             "IDirect3DDxgiInterfaceAccess::GetInterface<ID3D11Texture2D> failed: {error}"
@@ -762,6 +789,8 @@ fn create_capture_item_for_hwnd(hwnd: HWND) -> Result<GraphicsCaptureItem, WebSu
                 "GraphicsCaptureItem interop factory failed: {error}"
             ))
         })?;
+    // SAFETY: `hwnd` is passed by value; the capture item factory validates it and
+    // returns an owned item or an error.
     unsafe { interop.CreateForWindow::<GraphicsCaptureItem>(hwnd) }.map_err(|error| {
         WebSurfaceError::Platform(format!(
             "IGraphicsCaptureItemInterop::CreateForWindow failed: {error}"
@@ -939,6 +968,9 @@ fn with_borrowed_d3d11_texture<R>(
         ));
     }
 
+    // SAFETY: relies on `WebView2D3D11CaptureFrame`'s documented contract that its
+    // owner keeps the texture alive; this safe helper checks only for null
+    // and cannot enforce that.
     unsafe { ID3D11Texture2D::from_raw_borrowed(&raw) }
         .ok_or_else(|| {
             WebSurfaceError::Platform("failed to borrow ID3D11Texture2D pointer".to_string())
@@ -956,6 +988,8 @@ fn with_borrowed_composition_visual<R>(
         ));
     }
 
+    // SAFETY: relies on the callers' contract (`capture_visual_frame_once*` are
+    // unsafe fns requiring a live Visual); this helper checks only for null.
     unsafe { Visual::from_raw_borrowed(&raw) }
         .ok_or_else(|| {
             WebSurfaceError::Platform(
@@ -977,6 +1011,8 @@ fn shared_handle_from_texture(
         ))
     })?;
 
+    // SAFETY: `resource` is a live DXGI resource; the security attributes and name
+    // are null, as for an unnamed handle.
     let handle = unsafe {
         resource.CreateSharedHandle(
             None,
@@ -990,6 +1026,8 @@ fn shared_handle_from_texture(
         ))
     })?;
 
+    // SAFETY: CreateSharedHandle returned one new NT handle, which moves into
+    // `OwnedHandle` exactly once.
     let owned_handle = unsafe {
         std::os::windows::io::OwnedHandle::from_raw_handle(handle.0 as *mut std::ffi::c_void)
     };

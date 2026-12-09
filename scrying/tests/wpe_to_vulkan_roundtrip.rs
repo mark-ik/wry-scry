@@ -146,6 +146,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
             // SAFETY: `fd` is borrowed from the producer-owned frame; fstat is read-only.
             let rc = unsafe { libc::fstat(fd, st.as_mut_ptr()) };
             if rc == 0 {
+                // SAFETY: fstat returned 0, so it initialized `st`.
                 let st = unsafe { st.assume_init() };
                 eprintln!(
                     "wpe→vk:   plane[{}]: fd={} st_ino={} offset={} stride={}",

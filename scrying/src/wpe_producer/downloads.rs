@@ -115,20 +115,24 @@ fn on_download_started(
     let request_uri = if raw_request.is_null() {
         String::new()
     } else {
+        // SAFETY: `raw_request` is non-null (checked) and owned by the live download.
         let raw_uri = unsafe { ffi::webkit_uri_request_get_uri(raw_request) };
         cstr_to_string(raw_uri)
     };
 
+    // SAFETY: `raw_download` is the live download WebKit passed to this handler.
     let raw_response = unsafe { ffi::webkit_download_get_response(raw_download) };
     let (suggested_filename, total_bytes_expected) = if raw_response.is_null() {
         (format!("download-{id_value}"), None)
     } else {
+        // SAFETY: `raw_response` is non-null (checked) and owned by the live download.
         let raw_name = unsafe { ffi::webkit_uri_response_get_suggested_filename(raw_response) };
         let name = if raw_name.is_null() {
             format!("download-{id_value}")
         } else {
             cstr_to_string(raw_name)
         };
+        // SAFETY: `raw_response` is non-null (checked) and owned by the live download.
         let len = unsafe { ffi::webkit_uri_response_get_content_length(raw_response) };
         (name, if len > 0 { Some(len) } else { None })
     };
@@ -169,6 +173,8 @@ fn on_download_started(
     // as long as the connection lives (i.e. for the Download's
     // lifetime), so the connections survive `download_obj` going out
     // of scope at the end of this function.
+    // SAFETY: `raw_download` is live for this handler; `from_glib_none` adds the
+    // wrapper's own reference.
     let download_obj: glib::Object = unsafe {
         glib::translate::from_glib_none(raw_download as *mut glib::gobject_ffi::GObject)
     };

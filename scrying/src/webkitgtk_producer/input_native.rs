@@ -256,6 +256,8 @@ impl NativeDispatchContext {
 /// `gdk_event_free` will eventually unref it when the event drops.
 fn assign_window_ref(slot: &mut *mut gdk_sys::GdkWindow, ctx: &NativeDispatchContext) {
     let ptr: *mut gdk_sys::GdkWindow = ctx.window.to_glib_none().0;
+    // SAFETY: `ptr` comes from the live GdkWindow in `ctx`; the added reference is
+    // the one `gdk_event_free` releases with the event.
     unsafe {
         glib::gobject_ffi::g_object_ref(ptr as *mut _);
         *slot = ptr;
@@ -344,6 +346,7 @@ fn modifier_flags_from_kb(input: &KeyboardInput) -> ModifierType {
 /// the character is empty.
 fn keyval_from_input(input: &KeyboardInput) -> u32 {
     if let Some(c) = input.characters.chars().next() {
+        // SAFETY: converts a code point by value; no pointers are passed.
         let keyval = unsafe { gdk_sys::gdk_unicode_to_keyval(c as u32) };
         if keyval != 0xFFFFFF
         /* GDK_KEY_VoidSymbol */

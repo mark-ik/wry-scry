@@ -71,6 +71,8 @@ define_class!(
                 return;
             }
             let ivars = self.ivars();
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             let title = unsafe { ivars.webview.title() }
                 .map(|s| s.to_string())
                 .unwrap_or_default();
@@ -88,6 +90,8 @@ impl TitleObserver {
         webview: Retained<WKWebView>,
     ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(TitleObserverIvars { nav_state, webview });
+        // SAFETY: `this` is a freshly allocated instance with its ivars set; NSObject's
+        // init returns it initialized.
         unsafe { msg_send![super(this), init] }
     }
 }

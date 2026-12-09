@@ -9,24 +9,32 @@ use super::*;
 impl WebView2CompositionProducer {
     /// Open the WebView2 DevTools window.
     pub fn open_devtools_window(&self) -> Result<(), WebSurfaceError> {
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe { self.webview.OpenDevToolsWindow() }.map_err(platform("OpenDevToolsWindow"))
     }
 
     /// Toggle WebView2's page visibility / occlusion state. Browser-shape
     /// consumers call this as tabs become active or inactive.
     pub fn set_visible(&self, visible: bool) -> Result<(), WebSurfaceError> {
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe { self.controller.SetIsVisible(visible) }
             .map_err(platform("controller.SetIsVisible"))
     }
 
     pub fn set_password_autosave_enabled(&self, enabled: bool) -> Result<(), WebSurfaceError> {
         let settings = self.settings4()?;
+        // SAFETY: calls a method on a live COM reference held in this scope; pointer
+        // arguments are live locals or buffers sized for the call.
         unsafe { settings.SetIsPasswordAutosaveEnabled(enabled) }
             .map_err(platform("Settings4.SetIsPasswordAutosaveEnabled"))
     }
 
     pub fn set_general_autofill_enabled(&self, enabled: bool) -> Result<(), WebSurfaceError> {
         let settings = self.settings4()?;
+        // SAFETY: calls a method on a live COM reference held in this scope; pointer
+        // arguments are live locals or buffers sized for the call.
         unsafe { settings.SetIsGeneralAutofillEnabled(enabled) }
             .map_err(platform("Settings4.SetIsGeneralAutofillEnabled"))
     }
@@ -43,16 +51,24 @@ impl WebView2CompositionProducer {
             ));
         }
         if let Some(zoom) = settings.zoom_factor {
+            // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+            // this runs on the UI thread that created them; arguments are live locals.
             unsafe { self.controller.SetZoomFactor(zoom) }
                 .map_err(platform("controller.SetZoomFactor"))?;
         }
         let webview_settings: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings =
+            // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+            // this runs on the UI thread that created them; arguments are live locals.
             unsafe { self.webview.Settings() }.map_err(platform("webview.Settings"))?;
         if let Some(enabled) = settings.javascript_enabled {
+            // SAFETY: calls a method on a live COM reference held in this scope; pointer
+            // arguments are live locals or buffers sized for the call.
             unsafe { webview_settings.SetIsScriptEnabled(enabled) }
                 .map_err(platform("Settings.SetIsScriptEnabled"))?;
         }
         if let Some(enabled) = settings.devtools_enabled {
+            // SAFETY: calls a method on a live COM reference held in this scope; pointer
+            // arguments are live locals or buffers sized for the call.
             unsafe { webview_settings.SetAreDevToolsEnabled(enabled) }
                 .map_err(platform("Settings.SetAreDevToolsEnabled"))?;
         }
@@ -60,6 +76,8 @@ impl WebView2CompositionProducer {
             if let Ok(mut slot) = self.default_context_menus_enabled.lock() {
                 *slot = enabled;
             }
+            // SAFETY: calls a method on a live COM reference held in this scope; pointer
+            // arguments are live locals or buffers sized for the call.
             unsafe { webview_settings.SetAreDefaultContextMenusEnabled(enabled) }
                 .map_err(platform("Settings.SetAreDefaultContextMenusEnabled"))?;
         }
@@ -68,6 +86,8 @@ impl WebView2CompositionProducer {
                 webview_settings
                     .cast()
                     .map_err(platform("Settings cast to ICoreWebView2Settings3"))?;
+            // SAFETY: calls a method on a live COM reference held in this scope; pointer
+            // arguments are live locals or buffers sized for the call.
             unsafe { settings3.SetAreBrowserAcceleratorKeysEnabled(enabled) }
                 .map_err(platform("Settings3.SetAreBrowserAcceleratorKeysEnabled"))?;
         }
@@ -77,6 +97,8 @@ impl WebView2CompositionProducer {
                     .cast()
                     .map_err(platform("Settings cast to ICoreWebView2Settings2"))?;
             let ua = CoTaskMemPWSTR::from(ua.as_str());
+            // SAFETY: calls a method on a live COM reference held in this scope; pointer
+            // arguments are live locals or buffers sized for the call.
             unsafe { settings2.SetUserAgent(*ua.as_ref().as_pcwstr()) }
                 .map_err(platform("Settings2.SetUserAgent"))?;
         }
@@ -90,6 +112,8 @@ impl WebView2CompositionProducer {
         WebSurfaceError,
     > {
         let settings: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings =
+            // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+            // this runs on the UI thread that created them; arguments are live locals.
             unsafe { self.webview.Settings() }.map_err(platform("webview.Settings"))?;
         settings.cast().map_err(|_| {
             WebSurfaceError::Unsupported(

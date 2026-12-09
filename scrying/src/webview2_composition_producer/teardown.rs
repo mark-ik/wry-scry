@@ -14,6 +14,8 @@ impl Drop for WebView2CompositionProducer {
             let _ = state.pool.Close();
             let _ = state;
         }
+        // SAFETY: removes a token this producer registered on the same live WebView2
+        // interface, on the UI thread that owns it.
         unsafe {
             let _ = self
                 .webview

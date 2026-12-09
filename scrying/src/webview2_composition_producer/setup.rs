@@ -68,6 +68,8 @@ impl Drop for PendingProducerAttachment {
             return;
         }
         if let Some(controller) = &self.controller {
+            // SAFETY: calls a method on a live COM reference held in this scope; pointer
+            // arguments are live locals or buffers sized for the call.
             unsafe {
                 let _ = controller.Close();
             }
@@ -88,7 +90,7 @@ impl CompositionRoot {
     /// returned root and every producer attached to it.
     pub unsafe fn new(parent_hwnd: *mut std::ffi::c_void) -> Result<Arc<Self>, WebSurfaceError> {
         let parent_hwnd = host_hwnd(parent_hwnd)?;
-        // Safety: forwarded from this fn's `# Safety` contract.
+        // SAFETY: forwarded from this fn's `# Safety` contract.
         unsafe { Self::build(parent_hwnd, None) }
     }
 
@@ -108,7 +110,7 @@ impl CompositionRoot {
     pub fn new_offscreen(size: PhysicalSize<u32>) -> Result<Arc<Self>, WebSurfaceError> {
         let host = OwnedHostWindow::new_offscreen(size)?;
         let hwnd = host.hwnd;
-        // Safety: `hwnd` is a live top-level window owned by `host`, which is moved
+        // SAFETY: `hwnd` is a live top-level window owned by `host`, which is moved
         // into the returned root and so outlives the target bound to it.
         unsafe { Self::build(hwnd, Some(host)) }
     }
@@ -135,6 +137,8 @@ impl CompositionRoot {
             .cast()
             .map_err(platform("Compositor cast to ICompositorDesktopInterop"))?;
         let desktop_target =
+            // SAFETY: calls a method on a live COM reference held in this scope; pointer
+            // arguments are live locals or buffers sized for the call.
             unsafe { desktop_interop.CreateDesktopWindowTarget(parent_hwnd, false) }
                 .map_err(platform("CreateDesktopWindowTarget"))?;
         let root_visual = compositor
@@ -170,6 +174,8 @@ impl CompositionRoot {
             .cast()
             .map_err(platform("Compositor cast to ICompositorDesktopInterop"))?;
         let desktop_target =
+            // SAFETY: calls a method on a live COM reference held in this scope; pointer
+            // arguments are live locals or buffers sized for the call.
             unsafe { desktop_interop.CreateDesktopWindowTarget(parent_hwnd, false) }
                 .map_err(platform("CreateDesktopWindowTarget (reparent)"))?;
         Ok(PreparedCompositionRootHost {
@@ -251,6 +257,8 @@ impl OwnedHostWindow {
         // `DesktopWindowTarget`; tool window + `NOACTIVATE` keep it out of the
         // taskbar / alt-tab and stop it stealing focus; positioned far off every
         // monitor so it is never visible.
+        // SAFETY: creates a window from a static system class and static strings; the
+        // handle is owned by `OwnedHostWindow` and destroyed in its Drop.
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -271,6 +279,7 @@ impl OwnedHostWindow {
         // Shown (not minimized / `SW_HIDE`) so DWM keeps compositing it for WGC;
         // the off-screen position keeps it invisible, `SHOWNOACTIVATE` avoids any
         // focus change.
+        // SAFETY: `hwnd` was just created by this function and is live.
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
@@ -280,7 +289,7 @@ impl OwnedHostWindow {
 
 impl Drop for OwnedHostWindow {
     fn drop(&mut self) {
-        // Safety: `hwnd` was created by `new_offscreen` and is destroyed only here.
+        // SAFETY: `hwnd` was created by `new_offscreen` and is destroyed only here.
         unsafe {
             let _ = DestroyWindow(self.hwnd);
         }
@@ -315,6 +324,8 @@ fn ensure_dispatcher_queue() -> Result<(), WebSurfaceError> {
     if DispatcherQueue::GetForCurrentThread().is_ok() {
         return Ok(());
     }
+    // SAFETY: the options struct is a live local with its size set; the controller
+    // is kept for this thread's lifetime.
     let controller = unsafe {
         CreateDispatcherQueueController(DispatcherQueueOptions {
             dwSize: std::mem::size_of::<DispatcherQueueOptions>() as u32,
@@ -340,7 +351,9 @@ impl WebView2CompositionProducer {
         parent_hwnd: *mut std::ffi::c_void,
         config: WebView2CompositionConfig,
     ) -> Result<Self, WebSurfaceError> {
+        // SAFETY: forwarded from this fn's `# Safety` contract.
         let composition_root = unsafe { CompositionRoot::new(parent_hwnd)? };
+        // SAFETY: forwarded from this fn's `# Safety` contract.
         unsafe { Self::new_attached(&composition_root, config) }
     }
 
@@ -441,11 +454,15 @@ impl WebView2CompositionProducer {
             .cast()
             .map_err(platform("composition controller cast"))?;
         pending_attachment.retain_controller(&controller);
+        // SAFETY: calls a method on a live COM reference held in this scope; pointer
+        // arguments are live locals or buffers sized for the call.
         unsafe {
             composition_controller
                 .SetRootVisualTarget(&webview_visual)
                 .map_err(platform("SetRootVisualTarget"))?;
         }
+        // SAFETY: calls a method on a live COM reference held in this scope; pointer
+        // arguments are live locals or buffers sized for the call.
         unsafe {
             controller
                 .SetBounds(RECT {
@@ -460,6 +477,8 @@ impl WebView2CompositionProducer {
                 .map_err(platform("controller.SetIsVisible"))?;
         }
         let webview =
+            // SAFETY: calls a method on a live COM reference held in this scope; pointer
+            // arguments are live locals or buffers sized for the call.
             unsafe { controller.CoreWebView2() }.map_err(platform("controller.CoreWebView2"))?;
 
         let fence_synchronizer = config.fence_synchronizer.clone().ok_or_else(|| {
@@ -638,12 +657,18 @@ impl WebView2CompositionProducer {
         // visual off its source target. WinComp does not permit a visual to be
         // root of both targets at once. `activate_prepared_reparent` restores
         // the source before it returns an ordinary error.
+        // SAFETY: calls a method on a live COM reference held in this scope; pointer
+        // arguments are live locals or buffers sized for the call.
         let prepared = unsafe { composition_root.prepare_reparent_to_hwnd(parent_hwnd.0) }?;
         let prepared = composition_root.activate_prepared_reparent(prepared)?;
+        // SAFETY: calls a method on a live COM reference held in this scope; pointer
+        // arguments are live locals or buffers sized for the call.
         match unsafe { controller.SetParentWindow(parent_hwnd) } {
             Ok(()) => composition_root.commit_reparent(prepared),
             Err(error) => {
                 let mut observed_parent = HWND(std::ptr::null_mut());
+                // SAFETY: calls a method on a live COM reference held in this scope; pointer
+                // arguments are live locals or buffers sized for the call.
                 match unsafe { controller.ParentWindow(&mut observed_parent) } {
                     Ok(()) if observed_parent == old_parent_hwnd => {
                         drop(prepared);
@@ -692,6 +717,8 @@ impl WebView2CompositionProducer {
         // next bounds/position update from the destination host.
         self.parent_hwnd = parent_hwnd;
         self.preserve_capture_after_visual_reparent();
+        // SAFETY: calls a method on a live COM reference held in this scope; pointer
+        // arguments are live locals or buffers sized for the call.
         if let Err(error) = unsafe { controller.NotifyParentWindowPositionChanged() } {
             eprintln!(
                 "[producer] reparented WebView2 to {:p}, but position notification failed: {error}",
@@ -734,12 +761,15 @@ fn create_environment(user_data_dir: &Path) -> Result<ICoreWebView2Environment, 
             // Auto-hiding Windows-style overlay scrollbars: an embedded compat tile
             // should not show a persistent scrollbar gutter that reserves layout width
             // (the page is composited into a card, not a full window).
+            // SAFETY: sets a string on a freshly created options object owned by this scope.
             unsafe {
                 options.set_additional_browser_arguments(
                     "--enable-features=msOverlayScrollbarWinStyle,msOverlayScrollbarWinStyleAnimation"
                         .to_string(),
                 );
             }
+            // SAFETY: the path string and options outlive the call, and the completion
+            // handler runs on this STA thread while it pumps messages.
             unsafe {
                 webview2_com::Microsoft::Web::WebView2::Win32::CreateCoreWebView2EnvironmentWithOptions(
                     PCWSTR::null(),
@@ -778,6 +808,8 @@ fn create_composition_controller(
             let environment10: ICoreWebView2Environment10 = environment
                 .cast()
                 .map_err(platform("environment cast to ICoreWebView2Environment10"))?;
+            // SAFETY: calls a method on a live COM reference held in this scope; pointer
+            // arguments are live locals or buffers sized for the call.
             Box::new(move |handler| unsafe {
                 let options = environment10
                     .CreateCoreWebView2ControllerOptions()
@@ -797,6 +829,8 @@ fn create_composition_controller(
             let environment3: ICoreWebView2Environment3 = environment
                 .cast()
                 .map_err(platform("environment cast to ICoreWebView2Environment3"))?;
+            // SAFETY: calls a method on a live COM reference held in this scope; pointer
+            // arguments are live locals or buffers sized for the call.
             Box::new(move |handler| unsafe {
                 environment3
                     .CreateCoreWebView2CompositionController(parent_hwnd, &handler)

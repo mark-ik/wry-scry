@@ -105,6 +105,8 @@ impl WkWebViewProducer {
         // textures we allocate land on the same device the consumer
         // renders against.
         let metal_device: Retained<ProtocolObject<dyn MTLDevice>> =
+            // SAFETY: the HAL device is borrowed only to retain its MTLDevice, which wgpu
+            // keeps alive for the host's lifetime.
             unsafe { crate::wgpu_compat::metal_device(&host.device) }.ok_or_else(|| {
                 WebSurfaceError::Platform("host wgpu device is not on the Metal backend".into())
             })?;
@@ -127,6 +129,8 @@ impl WkWebViewProducer {
             WebSurfaceError::Platform("MTLDevice::newSharedEvent returned nil".into())
         })?;
 
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         let filter = unsafe {
             SCContentFilter::initWithDesktopIndependentWindow(
                 SCContentFilter::alloc(),
@@ -139,6 +143,8 @@ impl WkWebViewProducer {
 
         let stream_error = Arc::new(Mutex::new(None::<String>));
         let error_delegate = StreamErrorDelegate::new(Arc::clone(&stream_error));
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         let stream = unsafe {
             SCStream::initWithFilter_configuration_delegate(
                 SCStream::alloc(),
@@ -159,6 +165,8 @@ impl WkWebViewProducer {
         );
         let sample_queue = DispatchQueue::new("scrying.wkwebview.sck-sample", None);
 
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe {
             stream
                 .addStreamOutput_type_sampleHandlerQueue_error(
@@ -181,6 +189,8 @@ impl WkWebViewProducer {
                 let result = if err.is_null() {
                     Ok(())
                 } else {
+                    // SAFETY: WebKit passes this object non-null (checked above where it may be nil)
+                    // and live for the duration of the completion block.
                     let msg = unsafe { (*err).localizedDescription().to_string() };
                     Err(msg)
                 };
@@ -188,6 +198,8 @@ impl WkWebViewProducer {
                     s.result = Some(result);
                 }
             });
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             unsafe {
                 stream.startCaptureWithCompletionHandler(Some(&block));
             }
@@ -293,6 +305,8 @@ impl WkWebViewProducer {
                 let result = if !err.is_null() {
                     WindowQueryResult {
                         matched: None,
+                        // SAFETY: WebKit passes this object non-null (checked above where it may be nil)
+                        // and live for the duration of the completion block.
                         error: Some(unsafe { (*err).localizedDescription().to_string() }),
                     }
                 } else if let Some(non_null) = NonNull::new(content) {
@@ -304,10 +318,14 @@ impl WkWebViewProducer {
                         unsafe { Retained::retain(non_null.as_ptr()) };
                     match content {
                         Some(content) => {
+                            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+                            // objc2 marks it unsafe because the framework contract is unchecked.
                             let windows: Retained<NSArray<SCWindow>> = unsafe { content.windows() };
                             let mut matched: Option<Retained<SCWindow>> = None;
                             for i in 0..windows.count() {
                                 let window = windows.objectAtIndex(i);
+                                // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+                                // objc2 marks it unsafe because the framework contract is unchecked.
                                 if unsafe { window.windowID() } == target_id {
                                     matched = Some(window);
                                     break;
@@ -333,6 +351,8 @@ impl WkWebViewProducer {
                     *s = Some(result);
                 }
             });
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             unsafe {
                 SCShareableContent::getShareableContentWithCompletionHandler(&block);
             }
@@ -426,6 +446,8 @@ impl WkWebViewProducer {
         // pixel data. Treat the no-image case as "no frame ready
         // yet" rather than an error so the consumer just polls
         // again on the next tick.
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         let Some(image_buffer) = (unsafe { sample.image_buffer() }) else {
             capture
                 .diagnostics
@@ -508,6 +530,7 @@ impl WkWebViewProducer {
         // for Hdr16f) — must match what SCK encoded into the
         // IOSurface.
         let metal_format = super::metal_pixel_format_for(self.config.color_pipeline);
+        // SAFETY: builds a descriptor from plain values; no pointers are passed.
         let source_descriptor = unsafe {
             MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
                 metal_format,
@@ -560,6 +583,7 @@ impl WkWebViewProducer {
         // texture per frame). Same pixel format as the source —
         // a Metal blit copies bytes directly between matching
         // formats.
+        // SAFETY: builds a descriptor from plain values; no pointers are passed.
         let dest_descriptor = unsafe {
             MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
                 metal_format,
@@ -589,6 +613,8 @@ impl WkWebViewProducer {
         let blit = cmd_buf.blitCommandEncoder().ok_or_else(|| {
             WebSurfaceError::Platform("MTLCommandBuffer::blitCommandEncoder returned nil".into())
         })?;
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe {
             blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
                 &source_texture,

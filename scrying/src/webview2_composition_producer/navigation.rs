@@ -17,6 +17,8 @@ impl WebView2CompositionProducer {
             Ok(())
         }));
 
+        // SAFETY: the WebView2 interface is live and owned by this producer on its UI
+        // thread; the handler and the token out-parameter are live locals.
         unsafe {
             self.webview
                 .add_NavigationCompleted(&handler, &mut navigation_token)
@@ -29,6 +31,8 @@ impl WebView2CompositionProducer {
 
         let result = pump_until(timeout, &rx);
 
+        // SAFETY: removes a token this producer registered on the same live WebView2
+        // interface, on the UI thread that owns it.
         unsafe {
             let _ = self
                 .webview
@@ -67,6 +71,8 @@ impl WebView2CompositionProducer {
             Ok(())
         }));
 
+        // SAFETY: the WebView2 interface is live and owned by this producer on its UI
+        // thread; the handler and the token out-parameter are live locals.
         unsafe {
             self.webview
                 .add_NavigationCompleted(&handler, &mut navigation_token)
@@ -79,6 +85,8 @@ impl WebView2CompositionProducer {
 
         let result = pump_until(timeout, &rx);
 
+        // SAFETY: removes a token this producer registered on the same live WebView2
+        // interface, on the UI thread that owns it.
         unsafe {
             let _ = self
                 .webview
@@ -113,6 +121,8 @@ impl WebView2CompositionProducer {
     /// `addEventListener("message", ...)` handlers to consume.
     pub fn post_web_message(&self, message: &str) -> Result<(), WebSurfaceError> {
         let message = CoTaskMemPWSTR::from(message);
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe {
             self.webview
                 .PostWebMessageAsString(*message.as_ref().as_pcwstr())
@@ -129,6 +139,8 @@ impl WebView2CompositionProducer {
         let method = CoTaskMemPWSTR::from(method);
         let params = CoTaskMemPWSTR::from(params_json);
         let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe {
             self.webview
                 .CallDevToolsProtocolMethod(
@@ -162,6 +174,8 @@ impl WebView2CompositionProducer {
 
         let method = CoTaskMemPWSTR::from(method);
         let params = CoTaskMemPWSTR::from(params_json);
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe {
             self.webview
                 .CallDevToolsProtocolMethod(
@@ -211,6 +225,8 @@ impl WebView2CompositionProducer {
         ));
 
         let script = CoTaskMemPWSTR::from(script);
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe {
             self.webview
                 .ExecuteScript(*script.as_ref().as_pcwstr(), &handler)
@@ -312,6 +328,8 @@ impl WebView2CompositionProducer {
             }
         }));
         let script = CoTaskMemPWSTR::from(script);
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe {
             self.webview
                 .ExecuteScript(*script.as_ref().as_pcwstr(), &handler)
@@ -321,11 +339,15 @@ impl WebView2CompositionProducer {
 
     /// Reload the current page.
     pub fn reload(&self) -> Result<(), WebSurfaceError> {
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe { self.webview.Reload() }.map_err(platform("Reload"))
     }
 
     /// Stop the current navigation, if any.
     pub fn stop(&self) -> Result<(), WebSurfaceError> {
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe { self.webview.Stop() }.map_err(platform("Stop"))
     }
 
@@ -334,6 +356,8 @@ impl WebView2CompositionProducer {
         if !self.can_go_back() {
             return Ok(false);
         }
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe { self.webview.GoBack() }.map_err(platform("GoBack"))?;
         Ok(true)
     }
@@ -343,6 +367,8 @@ impl WebView2CompositionProducer {
         if !self.can_go_forward() {
             return Ok(false);
         }
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe { self.webview.GoForward() }.map_err(platform("GoForward"))?;
         Ok(true)
     }
@@ -350,6 +376,8 @@ impl WebView2CompositionProducer {
     /// Whether the back stack currently has at least one entry.
     pub fn can_go_back(&self) -> bool {
         let mut value = windows::core::BOOL::default();
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe { self.webview.CanGoBack(&mut value) }
             .ok()
             .map(|()| value.as_bool())
@@ -359,6 +387,8 @@ impl WebView2CompositionProducer {
     /// Whether the forward stack currently has at least one entry.
     pub fn can_go_forward(&self) -> bool {
         let mut value = windows::core::BOOL::default();
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe { self.webview.CanGoForward(&mut value) }
             .ok()
             .map(|()| value.as_bool())
@@ -377,12 +407,16 @@ impl WebView2CompositionProducer {
 
     pub fn load_url(&self, url: &str) -> Result<(), WebSurfaceError> {
         let url = CoTaskMemPWSTR::from(url);
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe { self.webview.Navigate(*url.as_ref().as_pcwstr()) }
             .map_err(platform("Navigate (load_url)"))
     }
 
     pub fn load_html(&self, html: &str) -> Result<(), WebSurfaceError> {
         let html = CoTaskMemPWSTR::from(html);
+        // SAFETY: the WebView2 interfaces are owned by this producer, which is !Send, so
+        // this runs on the UI thread that created them; arguments are live locals.
         unsafe { self.webview.NavigateToString(*html.as_ref().as_pcwstr()) }
             .map_err(platform("NavigateToString (load_html)"))
     }
@@ -428,7 +462,11 @@ pub(super) fn register_persistent_handlers(
     let nav_starting_handler = NavigationStartingEventHandler::create(Box::new(move |_, args| {
         if let Some(args) = args {
             let mut uri = PWSTR::null();
+            // SAFETY: WebView2 returned this CoTaskMem string to us, and `consume_pwstr`
+            // frees it exactly once.
             if unsafe { args.Uri(&mut uri) }.is_ok() {
+                // SAFETY: WebView2 returned this CoTaskMem string to us, and `consume_pwstr`
+                // frees it exactly once.
                 let url = unsafe { consume_pwstr(uri) };
                 push_navigation_event(&queue, &event_queue, NavigationEvent::TextInputBlurred);
                 push_navigation_event(&queue, &event_queue, NavigationEvent::Starting { url });
@@ -437,6 +475,8 @@ pub(super) fn register_persistent_handlers(
         Ok(())
     }));
     let mut nav_starting_token = 0i64;
+    // SAFETY: the WebView2 interface is live and owned by this producer on its UI
+    // thread; the handler and the token out-parameter are live locals.
     unsafe {
         webview
             .add_NavigationStarting(&nav_starting_handler, &mut nav_starting_token)
@@ -452,11 +492,17 @@ pub(super) fn register_persistent_handlers(
                 .as_ref()
                 .and_then(|a| {
                     let mut b = windows::core::BOOL::default();
+                    // SAFETY: WebView2 passes this COM object live for the duration of the callback;
+                    // any out-parameter is a live local.
                     unsafe { a.IsSuccess(&mut b) }.ok().map(|()| b.as_bool())
                 })
                 .unwrap_or(false);
             let mut source = PWSTR::null();
+            // SAFETY: WebView2 returned this CoTaskMem string to us, and `consume_pwstr`
+            // frees it exactly once.
             let url = if unsafe { webview_for_handler.Source(&mut source) }.is_ok() {
+                // SAFETY: WebView2 returned this CoTaskMem string to us, and `consume_pwstr`
+                // frees it exactly once.
                 unsafe { consume_pwstr(source) }
             } else {
                 String::new()
@@ -469,6 +515,8 @@ pub(super) fn register_persistent_handlers(
             Ok(())
         }));
     let mut nav_completed_token = 0i64;
+    // SAFETY: the WebView2 interface is live and owned by this producer on its UI
+    // thread; the handler and the token out-parameter are live locals.
     unsafe {
         webview
             .add_NavigationCompleted(&nav_completed_handler, &mut nav_completed_token)
@@ -480,7 +528,11 @@ pub(super) fn register_persistent_handlers(
     let source_changed_handler = SourceChangedEventHandler::create(Box::new(move |sender, _| {
         let Some(webview) = sender else { return Ok(()) };
         let mut source = PWSTR::null();
+        // SAFETY: WebView2 returned this CoTaskMem string to us, and `consume_pwstr`
+        // frees it exactly once.
         let url = if unsafe { webview.Source(&mut source) }.is_ok() {
+            // SAFETY: WebView2 returned this CoTaskMem string to us, and `consume_pwstr`
+            // frees it exactly once.
             unsafe { consume_pwstr(source) }
         } else {
             String::new()
@@ -489,6 +541,8 @@ pub(super) fn register_persistent_handlers(
         Ok(())
     }));
     let mut source_changed_token = 0i64;
+    // SAFETY: the WebView2 interface is live and owned by this producer on its UI
+    // thread; the handler and the token out-parameter are live locals.
     unsafe {
         webview
             .add_SourceChanged(&source_changed_handler, &mut source_changed_token)
@@ -501,7 +555,11 @@ pub(super) fn register_persistent_handlers(
         DocumentTitleChangedEventHandler::create(Box::new(move |sender, _| {
             let Some(webview) = sender else { return Ok(()) };
             let mut title = PWSTR::null();
+            // SAFETY: WebView2 returned this CoTaskMem string to us, and `consume_pwstr`
+            // frees it exactly once.
             let title = if unsafe { webview.DocumentTitle(&mut title) }.is_ok() {
+                // SAFETY: WebView2 returned this CoTaskMem string to us, and `consume_pwstr`
+                // frees it exactly once.
                 unsafe { consume_pwstr(title) }
             } else {
                 String::new()
@@ -514,6 +572,8 @@ pub(super) fn register_persistent_handlers(
             Ok(())
         }));
     let mut title_changed_token = 0i64;
+    // SAFETY: the WebView2 interface is live and owned by this producer on its UI
+    // thread; the handler and the token out-parameter are live locals.
     unsafe {
         webview
             .add_DocumentTitleChanged(&title_changed_handler, &mut title_changed_token)
@@ -525,7 +585,11 @@ pub(super) fn register_persistent_handlers(
     let new_window_handler = NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
         if let Some(args) = args {
             let mut uri = PWSTR::null();
+            // SAFETY: WebView2 returned this CoTaskMem string to us, and `consume_pwstr`
+            // frees it exactly once.
             if unsafe { args.Uri(&mut uri) }.is_ok() {
+                // SAFETY: WebView2 returned this CoTaskMem string to us, and `consume_pwstr`
+                // frees it exactly once.
                 let url = unsafe { consume_pwstr(uri) };
                 push_navigation_event(
                     &queue,
@@ -533,11 +597,15 @@ pub(super) fn register_persistent_handlers(
                     NavigationEvent::NewWindowRequested { url },
                 );
             }
+            // SAFETY: WebView2 passes this COM object live for the duration of the callback;
+            // any out-parameter is a live local.
             unsafe { args.SetHandled(true)? };
         }
         Ok(())
     }));
     let mut new_window_requested_token = 0i64;
+    // SAFETY: the WebView2 interface is live and owned by this producer on its UI
+    // thread; the handler and the token out-parameter are live locals.
     unsafe {
         webview
             .add_NewWindowRequested(&new_window_handler, &mut new_window_requested_token)
@@ -549,6 +617,8 @@ pub(super) fn register_persistent_handlers(
     let process_failed_handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
         if let Some(args) = args {
             let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND(0);
+            // SAFETY: the COM object is live for this call and the out-parameter is a live
+            // local; a returned string is freed by `consume_pwstr`.
             if unsafe { args.ProcessFailedKind(&mut kind) }.is_ok()
                 && is_content_process_failure(kind)
             {
@@ -563,6 +633,8 @@ pub(super) fn register_persistent_handlers(
         Ok(())
     }));
     let mut process_failed_token = 0i64;
+    // SAFETY: the WebView2 interface is live and owned by this producer on its UI
+    // thread; the handler and the token out-parameter are live locals.
     unsafe {
         webview
             .add_ProcessFailed(&process_failed_handler, &mut process_failed_token)
@@ -576,7 +648,11 @@ pub(super) fn register_persistent_handlers(
     let web_message_handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
         if let Some(args) = args {
             let mut message = PWSTR::null();
+            // SAFETY: WebView2 returned this CoTaskMem string to us, and `consume_pwstr`
+            // frees it exactly once.
             if unsafe { args.TryGetWebMessageAsString(&mut message) }.is_ok() {
+                // SAFETY: WebView2 returned this CoTaskMem string to us, and `consume_pwstr`
+                // frees it exactly once.
                 let s = unsafe { consume_pwstr(message) };
                 if s == COOKIE_CHANGE_BRIDGE_MESSAGE {
                     if let Ok(slot) = cookie_handler.lock()
@@ -608,6 +684,8 @@ pub(super) fn register_persistent_handlers(
         Ok(())
     }));
     let mut web_message_token = 0i64;
+    // SAFETY: the WebView2 interface is live and owned by this producer on its UI
+    // thread; the handler and the token out-parameter are live locals.
     unsafe {
         webview
             .add_WebMessageReceived(&web_message_handler, &mut web_message_token)

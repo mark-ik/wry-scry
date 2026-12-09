@@ -131,6 +131,8 @@ fn handle_request(payload: &HandlerPayload, request: *mut ffi::WebKitURISchemeRe
     // 1. Extract the request URI (transfer-none). Fall back to
     //    `<scheme>:` if WebKit ever hands us a NULL — mirrors the GTK
     //    precedent's defensive default.
+    // SAFETY: `request` is the live request WebKit passed to this handler; the URI
+    // is transfer-none and copied before return.
     let uri = unsafe {
         let raw = ffi::webkit_uri_scheme_request_get_uri(request);
         if raw.is_null() {
@@ -180,6 +182,8 @@ fn handle_request(payload: &HandlerPayload, request: *mut ffi::WebKitURISchemeRe
         ffi::webkit_uri_scheme_response_new(stream, body_len)
     };
     // Release our ref on the input stream; the response now owns it.
+    // SAFETY: the response now holds its own reference to `stream`, so ours is
+    // released once.
     unsafe {
         glib::gobject_ffi::g_object_unref(stream as *mut glib::gobject_ffi::GObject);
     }

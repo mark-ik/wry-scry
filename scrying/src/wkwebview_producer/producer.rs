@@ -278,6 +278,8 @@ impl WkWebViewProducer {
         let backing_scale = backing_scale_for(&parent_view);
         let frame = ns_rect_from_pixels(config.offset, config.size, backing_scale);
 
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         let webview_config = unsafe { WKWebViewConfiguration::new(mtm) };
 
         // Data-store selection:
@@ -288,14 +290,22 @@ impl WkWebViewProducer {
         //      via `dataStoreForIdentifier:` (macOS 14+).
         //   3. Empty `data_dir` → shared default store.
         if config.non_persistent {
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             let data_store = unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) };
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             unsafe {
                 webview_config.setWebsiteDataStore(&data_store);
             }
         } else if !config.data_dir.as_os_str().is_empty() {
             let identifier = profile_uuid_for_path(&config.data_dir, mtm);
             let data_store =
+                // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+                // objc2 marks it unsafe because the framework contract is unchecked.
                 unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&identifier, mtm) };
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             unsafe {
                 webview_config.setWebsiteDataStore(&data_store);
             }
@@ -311,6 +321,8 @@ impl WkWebViewProducer {
         for (scheme, handler) in schemes {
             let scheme_ns = NSString::from_str(&scheme);
             let delegate = SchemeHandler::new(mtm, handler);
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             unsafe {
                 webview_config.setURLSchemeHandler_forURLScheme(
                     Some(ProtocolObject::from_ref(&*delegate)),
@@ -347,7 +359,11 @@ impl WkWebViewProducer {
         let media_capture_user_script_source = NSString::from_str(MEDIA_CAPTURE_USER_SCRIPT);
         let drop_handler_name = NSString::from_str(DROP_HANDLER_NAME);
         let drop_user_script_source = NSString::from_str(DROP_USER_SCRIPT);
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         let user_content_controller = unsafe { webview_config.userContentController() };
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe {
             user_content_controller.addScriptMessageHandler_name(
                 ProtocolObject::from_ref(&*script_message_handler),
@@ -442,6 +458,8 @@ impl WkWebViewProducer {
             }
         }
 
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         let webview: Retained<WKWebView> = unsafe {
             WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &webview_config)
         };
@@ -476,6 +494,8 @@ impl WkWebViewProducer {
             Arc::new(Mutex::new(None));
         let ui_delegate =
             UiDelegate::new(mtm, Arc::clone(&nav_state), Arc::clone(&permission_handler));
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe {
             webview.setNavigationDelegate(Some(ProtocolObject::from_ref(&*nav_delegate)));
             webview.setUIDelegate(Some(ProtocolObject::from_ref(&*ui_delegate)));
@@ -505,6 +525,8 @@ impl WkWebViewProducer {
             mtm,
             Arc::clone(&cookie_change_handler),
         );
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe {
             let store = webview.configuration().websiteDataStore().httpCookieStore();
             store.addObserver(ProtocolObject::from_ref(&*cookie_observer));
@@ -522,6 +544,8 @@ impl WkWebViewProducer {
                 flag.store(true, Ordering::Release);
             });
             let center = NSNotificationCenter::defaultCenter();
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             let token = unsafe {
                 let host_window_obj: &AnyObject = (*host_window).as_ref();
                 center.addObserverForName_object_queue_usingBlock(
@@ -677,9 +701,13 @@ impl WkWebViewProducer {
         let failure = Arc::clone(&capture.configuration_error);
         let completion = block2::RcBlock::new(move |err: *mut objc2_foundation::NSError| {
             let error =
+                // SAFETY: WebKit passes this object non-null (checked above where it may be nil)
+                // and live for the duration of the completion block.
                 (!err.is_null()).then(|| unsafe { (*err).localizedDescription().to_string() });
             complete_configuration_update(&requested, &applied, &failure, new_revision, error);
         });
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe {
             capture
                 .stream
@@ -765,6 +793,8 @@ impl Drop for WkWebViewProducer {
         // controller (which holds a strong ref), and remove the
         // WKWebView from its superview before our retained references
         // drop.
+        // SAFETY: `WKWebView` is MainThreadOnly, so holding the producer means this runs
+        // on the main thread; the arguments are live Objective-C objects.
         unsafe {
             self.webview.setNavigationDelegate(None);
             self.webview.setUIDelegate(None);
@@ -792,6 +822,8 @@ impl Drop for WkWebViewProducer {
         if let Some(token) = self.dpi_observer.take() {
             let center = NSNotificationCenter::defaultCenter();
             let observer_obj: &AnyObject = (*token).as_ref();
+            // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+            // objc2 marks it unsafe because the framework contract is unchecked.
             unsafe {
                 center.removeObserver(observer_obj);
             }

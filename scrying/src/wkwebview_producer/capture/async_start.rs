@@ -82,6 +82,8 @@ impl WkWebViewProducer {
         }
 
         let metal_device: Retained<ProtocolObject<dyn MTLDevice>> =
+            // SAFETY: the HAL device is borrowed only to retain its MTLDevice, which wgpu
+            // keeps alive for the host's lifetime.
             unsafe { crate::wgpu_compat::metal_device(&host.device) }.ok_or_else(|| {
                 WebSurfaceError::Platform("host wgpu device is not on the Metal backend".into())
             })?;
@@ -136,6 +138,8 @@ impl WkWebViewProducer {
         let outer_block =
             RcBlock::new(move |content: *mut SCShareableContent, err: *mut NSError| {
                 if !err.is_null() {
+                    // SAFETY: WebKit passes this object non-null (checked above where it may be nil)
+                    // and live for the duration of the completion block.
                     let msg = unsafe { (*err).localizedDescription().to_string() };
                     write_pending(
                         &pending,
@@ -166,10 +170,14 @@ impl WkWebViewProducer {
                         }
                     };
 
+                // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+                // objc2 marks it unsafe because the framework contract is unchecked.
                 let windows: Retained<NSArray<SCWindow>> = unsafe { content.windows() };
                 let mut matched: Option<Retained<SCWindow>> = None;
                 for i in 0..windows.count() {
                     let window = windows.objectAtIndex(i);
+                    // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+                    // objc2 marks it unsafe because the framework contract is unchecked.
                     if unsafe { window.windowID() } == target_id {
                         matched = Some(window);
                         break;
@@ -191,6 +199,8 @@ impl WkWebViewProducer {
                 // Build the SCK pipeline. None of these classes are
                 // MainThreadOnly so this is fine on the SCK private
                 // queue.
+                // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+                // objc2 marks it unsafe because the framework contract is unchecked.
                 let filter = unsafe {
                     SCContentFilter::initWithDesktopIndependentWindow(
                         SCContentFilter::alloc(),
@@ -200,6 +210,8 @@ impl WkWebViewProducer {
                 let stream_config = make_stream_configuration(window_pixel_size, color_pipeline);
                 let stream_error = Arc::new(Mutex::new(None::<String>));
                 let error_delegate = StreamErrorDelegate::new(Arc::clone(&stream_error));
+                // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+                // objc2 marks it unsafe because the framework contract is unchecked.
                 let stream = unsafe {
                     SCStream::initWithFilter_configuration_delegate(
                         SCStream::alloc(),
@@ -218,6 +230,8 @@ impl WkWebViewProducer {
                     Arc::clone(&diagnostics),
                 );
                 let sample_queue = DispatchQueue::new("scrying.wkwebview.sck-sample", None);
+                // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+                // objc2 marks it unsafe because the framework contract is unchecked.
                 if let Err(e) = unsafe {
                     stream.addStreamOutput_type_sampleHandlerQueue_error(
                         ProtocolObject::from_ref(&*output_delegate),
@@ -263,6 +277,8 @@ impl WkWebViewProducer {
 
                 let inner_block = RcBlock::new(move |err: *mut NSError| {
                     if !err.is_null() {
+                        // SAFETY: WebKit passes this object non-null (checked above where it may be nil)
+                        // and live for the duration of the completion block.
                         let msg = unsafe { (*err).localizedDescription().to_string() };
                         write_pending(
                             &pending_inner,
@@ -296,11 +312,15 @@ impl WkWebViewProducer {
                         PendingCaptureSlot::Ready(CaptureStateForMainThread(cap)),
                     );
                 });
+                // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+                // objc2 marks it unsafe because the framework contract is unchecked.
                 unsafe {
                     stream.startCaptureWithCompletionHandler(Some(&inner_block));
                 }
             });
 
+        // SAFETY: calls Objective-C on the main thread with live, retained arguments;
+        // objc2 marks it unsafe because the framework contract is unchecked.
         unsafe {
             SCShareableContent::getShareableContentWithCompletionHandler(&outer_block);
         }
