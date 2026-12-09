@@ -47,18 +47,18 @@ impl NavState {
                 self.finished = false;
                 self.failed = None;
                 Some(NavigationEvent::Starting { url: uri })
-            }
+            },
             WEBKIT_LOAD_COMMITTED => {
                 self.committed_uri = Some(uri.clone());
                 Some(NavigationEvent::SourceChanged { url: uri })
-            }
+            },
             WEBKIT_LOAD_FINISHED => {
                 self.finished = true;
                 Some(NavigationEvent::Completed {
                     url: uri,
                     success: true,
                 })
-            }
+            },
             // Redirected fires between Started and Committed — no scrying
             // variant for it, so skip (matches GTK).
             _ => None,
@@ -92,73 +92,38 @@ pub(super) fn arm_navigation(state: &Rc<RefCell<NavState>>) {
     s.committed_uri = None;
 }
 
-use glib::prelude::*;
-
 /// Connect `load-changed` and `load-failed` on the given WebKitWebView,
 /// routing into `state`. The closures run on the producer's main context
-/// thread (model A). They capture only `Rc<RefCell<NavState>>` clones — no
-/// `&mut self`-like borrows survive into the closure body.
-///
-/// Implementation note: `WebKitLoadEvent` arrives in the closure as the
-/// GObject enum type, NOT as `gint`, so `glib::closure_local!(... event:
-/// i32 ...)` fails its arg-type check. We hand-roll a `RustClosure` over
-/// `&[glib::Value]` and pull the enum out via `value.get::<i32>()` —
-/// glib's value transform tables include enum→gint, which works here.
+/// thread and capture only `Rc<RefCell<NavState>>` clones.
 pub(super) fn install_load_signals(
-    webview: &glib::Object,
+    webview: &wpe_webkit::WebView,
     state: &Rc<RefCell<NavState>>,
     ordered_events: WebSurfaceEventQueue,
 ) {
-    {
-        let s = state.clone();
-        let ordered = ordered_events.clone();
-        let closure = glib::RustClosure::new_local(move |values| {
-            // values: [view: GObject, event: WebKitLoadEvent]
-            let view = values[0]
-                .get::<glib::Object>()
-                .expect("load-changed: arg 0 must be GObject");
-            let event = values[1].get::<i32>().unwrap_or_else(|_| {
-                // Fallback: read raw enum value through transform.
-                values[1]
-                    .transform::<i32>()
-                    .ok()
-                    .and_then(|v| v.get::<i32>().ok())
-                    .unwrap_or(-1)
-            });
-            let uri = view.property::<String>("uri");
-            if let Some(event) = s.borrow_mut().on_load_changed(event, uri) {
-                ordered
-                    .borrow_mut()
-                    .push_back(WebSurfaceEvent::Navigation(event));
-            }
-            None
-        });
-        webview.connect_closure("load-changed", false, closure);
-    }
-    {
-        let s = state.clone();
-        let ordered = ordered_events;
-        let closure = glib::RustClosure::new_local(move |values| {
-            // values: [view, event, failing_uri: &str, error: GError]
-            let failing_uri = values
-                .get(2)
-                .and_then(|v| v.get::<String>().ok())
-                .unwrap_or_default();
-            let err_msg = values
-                .get(3)
-                .and_then(|v| v.get::<glib::Error>().ok())
-                .map(|e| e.message().to_string())
-                .unwrap_or_else(|| "(error message unavailable)".to_string());
-            let event = s.borrow_mut().on_load_failed(failing_uri, err_msg);
+    use glib::translate::IntoGlib;
+    use wpe_webkit::WebViewExt;
+
+    let s = state.clone();
+    let ordered = ordered_events.clone();
+    webview.connect_load_changed(move |view, event| {
+        let uri = view.uri().map(String::from).unwrap_or_default();
+        if let Some(event) = s.borrow_mut().on_load_changed(event.into_glib(), uri) {
             ordered
                 .borrow_mut()
                 .push_back(WebSurfaceEvent::Navigation(event));
-            // load-failed expects a gboolean return (FALSE = let WebKit
-            // show its default error page).
-            Some(false.to_value())
-        });
-        webview.connect_closure("load-failed", false, closure);
-    }
+        }
+    });
+    let s = state.clone();
+    webview.connect_load_failed(move |_view, _event, failing_uri, error| {
+        let event = s
+            .borrow_mut()
+            .on_load_failed(failing_uri.to_owned(), error.message().to_owned());
+        ordered_events
+            .borrow_mut()
+            .push_back(WebSurfaceEvent::Navigation(event));
+        // FALSE lets WebKit show its default error page.
+        false
+    });
 }
 
 /// Pump the producer's `MainContext` until `state.finished`, returning an

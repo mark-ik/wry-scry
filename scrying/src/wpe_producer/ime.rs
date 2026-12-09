@@ -27,7 +27,6 @@ use std::rc::Rc;
 
 use crate::{NavigationEvent, TextInputRect, TextInputState};
 
-use super::ffi;
 use super::navigation::NavState;
 
 const IME_HANDLER_NAME: &str = "scryIme";
@@ -108,113 +107,36 @@ const IME_USER_SCRIPT: &str = r#"
 /// `script_message::install` does — `JSCValue*` is not a registered
 /// GType in the macro's arg-type tables, so the macro's type check
 /// rejects it.
-pub(super) fn install(webview: &glib::Object, nav_state: Rc<RefCell<NavState>>) {
-    use glib::prelude::*;
-    use glib::translate::ToGlibPtr;
+pub(super) fn install(webview: &wpe_webkit::WebView, nav_state: Rc<RefCell<NavState>>) {
+    use wpe_webkit::{UserContentInjectedFrames, UserScript, UserScriptInjectionTime, WebViewExt};
 
-    let raw_view: *mut ffi::WebKitWebView =
-        ToGlibPtr::<*mut glib::gobject_ffi::GObject>::to_glib_none(webview).0 as *mut _;
-    // SAFETY: raw_view is borrowed from the owned `webview`; the UCM
-    // is transfer-none (owned by the webview).
-    let ucm_raw = unsafe { ffi::webkit_web_view_get_user_content_manager(raw_view) };
-    debug_assert!(!ucm_raw.is_null(), "WebKitWebView auto-creates a default UCM");
+    let ucm = webview
+        .user_content_manager()
+        .expect("WebKitWebView auto-creates a default UserContentManager");
 
-    // Wrap the UCM as a glib::Object so we can `connect_closure` on it.
-    // SAFETY: ucm_raw is a borrowed (transfer-none) GObject pointer
-    // from the webview; `from_glib_none` adds a ref the wrapper
-    // releases on drop. The wrapper lives only inside this function;
-    // the UCM stays alive transitively through the webview for the
-    // producer's lifetime.
-    let ucm_obj: glib::Object =
-        unsafe { glib::translate::from_glib_none(ucm_raw as *mut glib::gobject_ffi::GObject) };
-
-    // 1. Connect first (per WebKit doc race-condition guidance).
-    {
-        let state = nav_state.clone();
-        let closure = glib::RustClosure::new_local(move |values| {
-            // values: [ucm: GObject, value: JSCValue (boxed as GObject)]
-            let Some(value) = values.get(1) else {
-                return None;
-            };
-            let raw_value: *mut ffi::JSCValue = match value.get::<glib::Object>() {
-                Ok(obj) => {
-                    ToGlibPtr::<*mut glib::gobject_ffi::GObject>::to_glib_none(&obj).0
-                        as *mut ffi::JSCValue
-                }
-                Err(_) => std::ptr::null_mut(),
-            };
-            if raw_value.is_null() {
-                return None;
-            }
-            // SAFETY: `raw_value` is a borrowed JSCValue* from the
-            // signal arg, valid for the duration of this closure body.
-            // `jsc_value_to_string` returns a g_malloc'd C string the
-            // caller must release with `g_free`. The page script's
-            // `postMessage(...)` always sends a JS string, so
-            // `to_string` returns the message text directly.
-            let c_str = unsafe { ffi::jsc_value_to_string(raw_value) };
-            if !c_str.is_null() {
-                // SAFETY: `c_str` is non-null (checked) and NUL-terminated, and is read before
-                // it is freed.
-                let s = unsafe { std::ffi::CStr::from_ptr(c_str) }
-                    .to_string_lossy()
-                    .into_owned();
-                // SAFETY: jsc_value_to_string returns a g_malloc'd
-                // string; releasing through g_free matches its
-                // allocator.
-                unsafe {
-                    glib::ffi::g_free(c_str as *mut std::ffi::c_void);
-                }
-                if let Some(event) = parse_event(&s) {
-                    state.borrow_mut().events.push_back(event);
-                }
-            }
-            None
-        });
-        ucm_obj.connect_closure(
-            &format!("script-message-received::{IME_HANDLER_NAME}"),
-            false,
-            closure,
-        );
-    }
+    // 1. Connect first (per WebKit doc race-condition guidance). The page
+    //    script always posts a JS string, so `to_str` is the message text.
+    ucm.connect_script_message_received(Some(IME_HANDLER_NAME), move |_ucm, value| {
+        if let Some(event) = parse_event(&value.to_str()) {
+            nav_state.borrow_mut().events.push_back(event);
+        }
+    });
 
     // 2. Register the "scryIme" handler in the default world.
-    let c_name = std::ffi::CString::new(IME_HANDLER_NAME).expect("static str without NUL");
-    // SAFETY: ucm_raw + c_name valid for the call; world_name=NULL is
-    // the documented "default world" sentinel.
-    let registered = unsafe {
-        ffi::webkit_user_content_manager_register_script_message_handler(
-            ucm_raw,
-            c_name.as_ptr(),
-            std::ptr::null(),
-        )
-    };
+    let registered = ucm.register_script_message_handler(IME_HANDLER_NAME, None);
     debug_assert!(
-        registered != 0,
+        registered,
         "scryIme handler name collision on a freshly-created UCM is impossible",
     );
 
     // 3. Inject the IME observer script at document-start, in all frames.
-    let c_script = std::ffi::CString::new(IME_USER_SCRIPT).expect("static str without NUL");
-    // SAFETY: c_script outlives the call; webkit_user_script_new copies
-    // the source string. allow_list/block_list NULL means "match all".
-    let script = unsafe {
-        ffi::webkit_user_script_new(
-            c_script.as_ptr(),
-            ffi::WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
-            ffi::WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
-            std::ptr::null(),
-            std::ptr::null(),
-        )
-    };
-    if !script.is_null() {
-        // SAFETY: add_script transfers ownership of one ref to the
-        // UCM. The transfer-full ref `webkit_user_script_new` returned
-        // is consumed; we don't need to unref ourselves.
-        unsafe {
-            ffi::webkit_user_content_manager_add_script(ucm_raw, script);
-        }
-    }
+    ucm.add_script(&UserScript::new(
+        IME_USER_SCRIPT,
+        UserContentInjectedFrames::AllFrames,
+        UserScriptInjectionTime::Start,
+        &[],
+        &[],
+    ));
 }
 
 /// Parse a pipe-delimited payload posted by the IME observer script
@@ -268,7 +190,7 @@ mod tests {
     #[test]
     fn parse_blur() {
         match parse_event("blur") {
-            Some(NavigationEvent::TextInputBlurred) => {}
+            Some(NavigationEvent::TextInputBlurred) => {},
             other => panic!("expected TextInputBlurred, got {other:?}"),
         }
     }
@@ -293,7 +215,7 @@ mod tests {
                 assert_eq!(state.caret_rect.y, 20.0);
                 assert_eq!(state.caret_rect.width, 200.0);
                 assert_eq!(state.caret_rect.height, 24.0);
-            }
+            },
             other => panic!("expected TextInputFocused, got {other:?}"),
         }
     }
@@ -312,7 +234,7 @@ mod tests {
                 assert!(state.is_multiline);
                 assert_eq!(state.caret_rect.width, 400.0);
                 assert_eq!(state.caret_rect.height, 120.0);
-            }
+            },
             other => panic!("expected TextInputChanged, got {other:?}"),
         }
     }
@@ -325,7 +247,7 @@ mod tests {
             NavigationEvent::TextInputFocused { state } => {
                 assert!(state.is_password);
                 assert_eq!(state.input_type, "password");
-            }
+            },
             other => panic!("expected TextInputFocused, got {other:?}"),
         }
     }

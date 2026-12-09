@@ -39,16 +39,14 @@ webkitgtk-fallback = [
     "dep:soup",
     "dep:webkit2gtk",
 ]
-# Mutually exclusive with `webkitgtk-fallback` in practice (both pull
-# incompatible glib / gtk crate-version trees). The producer-alias
-# selection in `lib.rs` lets `webkit6` win if both are enabled, but
-# expect noisier build output and a larger dependency graph.
+# Shares glib 0.22 with `webkitgtk-fallback` and `wpe`; the producer-alias
+# selection in `lib.rs` lets `webkit6` win if both GTK lines are enabled.
 webkit6 = ["dep:gtk4", "dep:gsk4", "dep:webkit6"]
-# Hand-written WPEPlatform FFI producer (the planned Linux primary).
-# Requires WPEWebKit dev libs at build time (Fedora 44):
-#   sudo dnf install -y wpewebkit-devel libwpe-devel wpebackend-fdo-devel
-# Links libWPEWebKit-2.0.so via pkg-config (wpe-webkit-2.0) in build.rs.
-wpe = ["dep:gio", "dep:glib", "dep:soup"]
+# WPEPlatform headless producer (the Linux primary), on the wpe-webkit and
+# wpe-platform bindings. Requires WPEWebKit >= 2.54 dev libs at build time:
+#   sudo dnf install -y wpewebkit-devel
+# build.rs links libWPEWebKit-2.0.so (wpe-webkit-2.0) for the headless display.
+wpe = ["dep:gio", "dep:glib", "dep:soup", "dep:wpe-webkit", "dep:wpe-platform"]
 
 [dependencies]
 dpi.workspace = true
@@ -81,20 +79,18 @@ libc = "0.2"
 # `v2_40` selects the feature gate for the symbols available in
 # libwebkit2gtk-4.1 ≥ 2.40 (Ubuntu 24.04 LTS ships 2.44, so this is
 # the safe baseline). Bump if newer APIs are needed.
-webkit2gtk = { version = "2.0", features = ["v2_40"], optional = true }
-gtk = { version = "0.18", optional = true }
-gdk = { version = "0.18", optional = true }
-glib = { version = "0.18", optional = true }
-gio = { version = "0.18", optional = true }
+webkit2gtk = { version = ">=3.1.0", features = ["v2_40"], optional = true }
+gtk = { version = ">=0.19.0, <0.20.0", optional = true }
+gdk = { version = ">=0.19.0, <0.20.0", optional = true }
+glib = { version = ">=0.22.0, <0.23.0", optional = true }
+gio = { version = ">=0.22.0, <0.23.0", optional = true }
 # Pulls in JavaScriptCore Value introspection (`ValueExt::to_str`) so
 # the JS-messaging path can extract strings out of `JavascriptResult`s
-# delivered by the WebKit UserContentManager. Pinned to 1.1 to match
-# webkit2gtk 2.0.2's transitive dep.
-javascriptcore = { package = "javascriptcore-rs", version = "1.1", optional = true }
+# delivered by the WebKit UserContentManager. Same major as webkit2gtk 3's.
+javascriptcore = { package = "javascriptcore-rs", version = ">=2.1.0", optional = true }
 # libsoup 3 cookie type — the WebKit CookieManager API operates on
-# `soup::Cookie` values. Pinned to 0.5 to match webkit2gtk 2.0.2's
-# transitive dep.
-soup = { package = "soup3", version = "0.5", optional = true }
+# `soup::Cookie` values. Same line as webkit2gtk 3, webkit6 and wpe-webkit.
+soup = { package = "soup3", version = ">=0.9.0, <0.10.0", optional = true }
 
 # Modern gtk-rs GTK 4 + WebKitGTK 6.0 line for the parallel
 # `webkit6_producer/` module. Pulls in glib 0.22 / gdk4 / gio 0.22 /
@@ -115,6 +111,10 @@ gtk4 = { version = "0.11", features = ["v4_14"], optional = true }
 # resulting `GdkTexture` is then probed for `GdkDmabufTexture` to see if
 # GTK actually hands us a DMABUF-backed texture on this stack.
 gsk4 = { version = "0.11", optional = true }
+# WPEWebKit 2.x and WPEPlatform bindings for the `wpe_producer/` module
+# (glib 0.22 line). Needs WPEWebKit >= 2.54 dev libs at build time.
+wpe-webkit = { version = ">=2.54.3", optional = true }
+wpe-platform = { version = ">=2.54.3", optional = true }
 webkit6 = { version = "0.6", features = ["v2_44"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
@@ -133,7 +133,7 @@ pollster = "0.4"
 # signal fires on that context). `glib` is already a transitive dependency
 # via the `wpe` feature; listing it here makes it directly available to the
 # integration test binary without touching the library's own dependency list.
-glib = "0.18"
+glib = ">=0.22.0, <0.23.0"
 
 [build-dependencies]
 pkg-config = "0.3"

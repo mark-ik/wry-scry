@@ -53,10 +53,9 @@ fn pop_legacy_web_message(
 pub(super) struct WpeHandles {
     /// Owns the WebKitWebView (and, transitively, the bound headless display
     /// and ephemeral network session).
-    pub webview: glib::Object,
-    /// Raw WPEView pointer borrowed from the webview; valid for the webview's
-    /// lifetime (i.e. for the lifetime of this struct).
-    pub view: *mut super::ffi::WPEView,
+    pub webview: wpe_webkit::WebView,
+    /// The webview's WPEView, which input events are dispatched to.
+    pub view: wpe_platform::View,
     /// GLib main context the producer is affine to; pumped by
     /// acquire/navigate calls.
     pub main_context: glib::MainContext,
@@ -77,7 +76,7 @@ pub struct WpeProducer {
     #[cfg(feature = "wpe")]
     pub(super) last_preferred_cpu_generation: u64,
     #[cfg(feature = "wpe")]
-    pub(super) pending_wpe_buffer: Arc<Mutex<Option<PendingWpeBuffer>>>,
+    pub(super) pending_wpe_buffer: PendingWpeBufferSlot,
     #[cfg_attr(not(feature = "wpe"), allow(dead_code))]
     pub(super) frame_timeout: std::time::Duration,
     /// Monotonic frame counter shared with the `buffer-rendered` closure (which
@@ -128,11 +127,14 @@ pub(super) struct CpuFrame {
     pub generation: u64,
 }
 
+/// The current WPE buffer, retained for a synchronous CPU fallback. Only the
+/// producer's GLib thread touches it, like the buffer object itself.
+#[cfg(feature = "wpe")]
+pub(super) type PendingWpeBufferSlot = std::rc::Rc<std::cell::RefCell<Option<PendingWpeBuffer>>>;
+
 #[cfg(feature = "wpe")]
 pub(super) struct PendingWpeBuffer {
-    pub buffer: glib::Object,
-    pub is_dmabuf: bool,
-    pub is_shm: bool,
+    pub buffer: wpe_platform::Buffer,
     pub generation: u64,
     pub has_native_frame: bool,
 }
@@ -153,7 +155,7 @@ pub(super) struct FrameSink {
     #[cfg_attr(not(feature = "wpe"), allow(dead_code))]
     pub cpu_requested: Arc<AtomicBool>,
     #[cfg(feature = "wpe")]
-    pub pending_wpe_buffer: Arc<Mutex<Option<PendingWpeBuffer>>>,
+    pub pending_wpe_buffer: PendingWpeBufferSlot,
     /// Read only by the `buffer-rendered` closure (wpe-only); without the `wpe`
     /// feature `enqueue_dmabuf_frame` stamps the generation directly on the
     /// producer, so the sink's copy is unread there.
@@ -240,39 +242,16 @@ impl WpeProducer {
 
         // Download lifecycle bridge (4c.5.f). Under WPE 2.0's
         // ENABLE_2022_GLIB_API the `download-started` signal lives on
-        // the WebView's NetworkSession, not the WebContext — see
-        // downloads.rs module doc deviation #1. Fetch the
-        // (transfer-none) NetworkSession ptr off the webview, wrap it
-        // as a glib::Object just long enough to call connect_closure
-        // through the install helper.
+        // the WebView's NetworkSession, not the WebContext (downloads.rs
+        // module doc, deviation #1).
         let next_download_id = std::rc::Rc::new(std::cell::Cell::new(0u64));
-        {
-            use glib::translate::ToGlibPtr;
-            let raw_view: *mut super::ffi::WebKitWebView =
-                ToGlibPtr::<*mut glib::gobject_ffi::GObject>::to_glib_none(&webview).0 as *mut _;
-            // SAFETY: raw_view is borrowed from the owned webview;
-            // get_network_session is transfer-none (the session is
-            // owned by the webview).
-            let raw_session = unsafe { super::ffi::webkit_web_view_get_network_session(raw_view) };
-            if !raw_session.is_null() {
-                // SAFETY: raw_session is a borrowed (transfer-none)
-                // GObject ptr owned by the webview. from_glib_none
-                // adds a ref the wrapper releases on drop — the
-                // session itself stays alive via the webview for the
-                // producer's lifetime, and the connect_closure inside
-                // `install` registers handlers on the underlying
-                // GObject (not on the wrapper).
-                let session_obj: glib::Object = unsafe {
-                    glib::translate::from_glib_none(raw_session as *mut glib::gobject_ffi::GObject)
-                };
-                let downloads_dir = config.data_dir.join("downloads");
-                super::downloads::install(
-                    &session_obj,
-                    downloads_dir,
-                    nav_state.clone(),
-                    next_download_id.clone(),
-                );
-            }
+        if let Some(session) = wpe_webkit::WebViewExt::network_session(&webview) {
+            super::downloads::install(
+                &session,
+                config.data_dir.join("downloads"),
+                nav_state.clone(),
+                next_download_id.clone(),
+            );
         }
 
         let producer = Self {
@@ -283,7 +262,7 @@ impl WpeProducer {
             pending_cpu_error: Arc::new(Mutex::new(None)),
             cpu_requested: Arc::new(AtomicBool::new(false)),
             last_preferred_cpu_generation: 0,
-            pending_wpe_buffer: Arc::new(Mutex::new(None)),
+            pending_wpe_buffer: Default::default(),
             frame_timeout: config.frame_timeout,
             generation: Arc::new(AtomicU64::new(0)),
             handles: WpeHandles {
@@ -298,17 +277,9 @@ impl WpeProducer {
             next_download_id,
         };
         // Wire the WPEView frame seam now that the producer (and thus its
-        // shared FrameSink) exists. The closure captures a FrameSink clone and
-        // the raw view pointer; the connection persists on the underlying
-        // GObject for the producer's lifetime (the webview keeps the view alive).
-        // SAFETY: `handles.view` is the producer's live WPEView; `from_glib_none` adds
-        // the wrapper's own reference.
-        let view_obj: glib::Object = unsafe {
-            glib::translate::from_glib_none(
-                producer.handles.view as *mut glib::gobject_ffi::GObject,
-            )
-        };
-        super::headless::connect_buffer_rendered(&view_obj, producer.frame_sink());
+        // shared FrameSink) exists. The connection persists on the view for the
+        // producer's lifetime (the webview keeps the view alive).
+        super::headless::connect_buffer_rendered(&producer.handles.view, producer.frame_sink());
         Ok(producer)
     }
 
@@ -451,25 +422,7 @@ impl WpeProducer {
     /// the second time too. Mirrors `webkitgtk_producer::Producer::load_html`.
     pub fn load_html(&self, html: &str, base_uri: Option<&str>) {
         super::navigation::arm_navigation(&self.nav_state);
-        use glib::translate::ToGlibPtr;
-        let raw: *mut super::ffi::WebKitWebView =
-            ToGlibPtr::<*mut glib::gobject_ffi::GObject>::to_glib_none(&self.handles.webview).0
-                as *mut _;
-        let c_html =
-            std::ffi::CString::new(html).unwrap_or_else(|_| std::ffi::CString::new("").unwrap());
-        let c_base = base_uri.and_then(|s| std::ffi::CString::new(s).ok());
-        // SAFETY: `raw` is borrowed from the owned `webview`; load_html copies
-        // both strings before returning.
-        unsafe {
-            super::ffi::webkit_web_view_load_html(
-                raw,
-                c_html.as_ptr(),
-                c_base
-                    .as_ref()
-                    .map(|c| c.as_ptr())
-                    .unwrap_or(std::ptr::null()),
-            );
-        }
+        wpe_webkit::WebViewExt::load_html(&self.handles.webview, html, base_uri);
     }
 
     /// Non-blocking URI load. Companion `wait_for_load` (or the trait's
@@ -479,16 +432,7 @@ impl WpeProducer {
     /// the load. Mirrors `webkitgtk_producer::Producer::load_uri`.
     pub fn load_uri(&self, uri: &str) {
         super::navigation::arm_navigation(&self.nav_state);
-        use glib::translate::ToGlibPtr;
-        let raw: *mut super::ffi::WebKitWebView =
-            ToGlibPtr::<*mut glib::gobject_ffi::GObject>::to_glib_none(&self.handles.webview).0
-                as *mut _;
-        let c_uri = std::ffi::CString::new(uri)
-            .unwrap_or_else(|_| std::ffi::CString::new("about:blank").unwrap());
-        // SAFETY: raw borrowed; load_uri copies the string before returning.
-        unsafe {
-            super::ffi::webkit_web_view_load_uri(raw, c_uri.as_ptr());
-        }
+        wpe_webkit::WebViewExt::load_uri(&self.handles.webview, uri);
     }
 
     /// Pump the producer's main context until the most recent navigation
@@ -660,12 +604,7 @@ impl WebSurfaceProducer for WpeProducer {
                     }
                     let retained = self
                         .pending_wpe_buffer
-                        .lock()
-                        .map_err(|_| {
-                            WebSurfaceError::Platform(
-                                "WPE retained-buffer mutex was poisoned".into(),
-                            )
-                        })?
+                        .borrow()
                         .as_ref()
                         .map(|buffer| (buffer.generation, buffer.has_native_frame));
                     let Some((generation, has_native_frame)) = retained else {
@@ -886,11 +825,7 @@ impl WebSurfaceProducer for WpeProducer {
     fn send_keyboard_input(&mut self, event: crate::KeyboardInput) -> Result<(), WebSurfaceError> {
         #[cfg(feature = "wpe")]
         {
-            // SAFETY: handles.view is non-null per the construction guard;
-            // dispatch_keyboard is single-threaded on the producer's thread.
-            unsafe {
-                super::input::dispatch_keyboard(self.handles.view, &event);
-            }
+            super::input::dispatch_keyboard(&self.handles.view, &event);
             Ok(())
         }
         #[cfg(not(feature = "wpe"))]
@@ -905,10 +840,7 @@ impl WebSurfaceProducer for WpeProducer {
     fn send_mouse_input(&mut self, event: crate::MouseInput) -> Result<(), WebSurfaceError> {
         #[cfg(feature = "wpe")]
         {
-            // SAFETY: `handles.view` is the live WPEView this producer owns.
-            unsafe {
-                super::input::dispatch_mouse(self.handles.view, &event);
-            }
+            super::input::dispatch_mouse(&self.handles.view, &event);
             Ok(())
         }
         #[cfg(not(feature = "wpe"))]
@@ -923,8 +855,7 @@ impl WebSurfaceProducer for WpeProducer {
     fn send_pointer_input(&mut self, event: crate::PointerInput) -> Result<(), WebSurfaceError> {
         #[cfg(feature = "wpe")]
         {
-            // SAFETY: `handles.view` is the live WPEView this producer owns.
-            unsafe { super::input::dispatch_pointer(self.handles.view, &event) }
+            super::input::dispatch_pointer(&self.handles.view, &event)
         }
         #[cfg(not(feature = "wpe"))]
         {
@@ -962,32 +893,15 @@ impl WebSurfaceProducer for WpeProducer {
                  window.chrome.webview.__scryDispatch && \
                  window.chrome.webview.__scryDispatch({escaped});"
             );
-            let c_script = std::ffi::CString::new(script).map_err(|_| {
-                WebSurfaceError::Platform("post_web_message: script contained interior NUL".into())
-            })?;
-            // SAFETY: the webview pointer is borrowed from the producer-
-            // owned glib::Object; evaluate_javascript copies its script
-            // arg before returning, so the CString can drop at end of
-            // scope. NULL callback = fire-and-forget; we don't observe
-            // the JS evaluation result.
-            use glib::translate::ToGlibPtr;
-            let raw_view: *mut super::ffi::WebKitWebView =
-                ToGlibPtr::<*mut glib::gobject_ffi::GObject>::to_glib_none(&self.handles.webview).0
-                    as *mut _;
-            // SAFETY: `raw_view` is the live WebView and `c_script` a NUL-terminated string
-            // that outlives the call; the other arguments are null defaults.
-            unsafe {
-                super::ffi::webkit_web_view_evaluate_javascript(
-                    raw_view,
-                    c_script.as_ptr(),
-                    -1,                   // NUL-terminated
-                    std::ptr::null(),     // default world
-                    std::ptr::null(),     // no source uri
-                    std::ptr::null_mut(), // no cancellable
-                    None,                 // no completion callback
-                    std::ptr::null_mut(),
-                );
-            }
+            // Fire-and-forget: the evaluation result is not observed.
+            wpe_webkit::WebViewExt::evaluate_javascript(
+                &self.handles.webview,
+                &script,
+                None,
+                None,
+                None::<&gio::Cancellable>,
+                |_| {},
+            );
             Ok(())
         }
         #[cfg(not(feature = "wpe"))]
@@ -1115,7 +1029,7 @@ mod fd_tests {
             pending_cpu_error: Arc::new(Mutex::new(None)),
             cpu_requested: Arc::new(AtomicBool::new(false)),
             #[cfg(feature = "wpe")]
-            pending_wpe_buffer: Arc::new(Mutex::new(None)),
+            pending_wpe_buffer: Default::default(),
             generation: Arc::new(AtomicU64::new(0)),
         };
         let stale_fd = pipe_fd();

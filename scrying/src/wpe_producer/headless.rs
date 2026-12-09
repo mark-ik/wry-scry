@@ -7,8 +7,7 @@
 //! Headless WPE display + WebView construction (Phase 4c.2).
 //!
 //! Constructs a self-owned `WPEDisplayHeadless` and a `WebKitWebView` bound
-//! to it via the variadic `g_object_new` construct-property path — the most
-//! version-robust approach under glib 0.18, as confirmed by the Task-2 spike.
+//! to it through the wpe-webkit builder's construct properties.
 //!
 //! An ephemeral `WebKitNetworkSession` is supplied at construction time so
 //! WebKit does not auto-create a persistent on-disk `WebsiteDataStore` whose
@@ -25,15 +24,17 @@
 //! teardown stay isolated.
 
 use std::collections::HashMap;
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::{BorrowedFd, OwnedFd};
+use std::time::{Duration, Instant};
+
+use glib::prelude::*;
+use glib::translate::from_glib_full;
+use wpe_platform::{BufferDMABuf, BufferExt, BufferSHM, PixelFormat};
+use wpe_webkit::{NetworkSession, WebContext, WebView, WebViewExt};
 
 use super::ffi;
 use crate::native_frame::{DmaBufImage, DmaBufPlane, SyncMechanism};
 use crate::{UrlSchemeHandlerFn, WebSurfaceError};
-use glib::prelude::*;
-use glib::translate::{IntoGlib, from_glib, from_glib_full};
-use std::os::raw::c_char;
-use std::time::{Duration, Instant};
 
 /// Deadline-bounded glib MainContext pump.
 ///
@@ -41,9 +42,6 @@ use std::time::{Duration, Instant};
 /// deadline elapses. Mirrors the GTK/WebKit6 producers' helpers; small sleep
 /// between iterations keeps this off a hot spin while still being responsive
 /// to incoming WPE callbacks.
-///
-/// Currently only used by the smoke test; promoted to drive navigation /
-/// first-frame waits in Phase 4c.3.
 #[allow(dead_code)]
 pub(super) fn pump_until(
     ctx: &glib::MainContext,
@@ -62,183 +60,74 @@ pub(super) fn pump_until(
     Ok(())
 }
 
-/// Construct a headless `WPEDisplay` and a `WebKitWebView` bound to it.
+/// Construct a headless `WPEDisplay` and a `WebKitWebView` bound to it, and
+/// return the WebView with its `WPEView`.
 ///
-/// Returns the owned WebView (as a [`glib::Object`]) and the raw [`ffi::WPEView`]
-/// pointer borrowed from that webview. The `WPEView` pointer is valid for the
-/// lifetime of the returned `glib::Object`.
-///
-/// The transfer-full display, network-session, and web-context construction
-/// refs are released inside this function after `g_object_new` takes its own
-/// references on each construct-property object. The `WebView` retains its
-/// own refs, keeping all three alive for its lifetime.
-///
-/// `url_schemes` are registered against the producer's `WebContext` BEFORE the
-/// WebView is built so the very first navigation can already resolve
-/// custom-scheme URIs. The handler boxes are reclaimed by the
-/// `GDestroyNotify` we pass to `webkit_web_context_register_uri_scheme` when
-/// the WebContext is finalized (i.e. when the WebView drops its ref on it,
-/// which happens when the producer drops).
+/// An ephemeral network session keeps WebKit from creating a persistent
+/// default `WebsiteDataStore`, whose destructor asserts during `atexit`.
+/// `url_schemes` are registered on a fresh `WebContext` before the WebView is
+/// built, so the very first navigation can already resolve custom schemes.
 pub(super) fn build_producer_view(
     url_schemes: HashMap<String, UrlSchemeHandlerFn>,
-) -> Result<(glib::Object, *mut ffi::WPEView), WebSurfaceError> {
-    // 1. Self-owned headless display (no compositor surface).
-    let display = unsafe { ffi::wpe_display_headless_new() };
-    if display.is_null() {
+) -> Result<(WebView, wpe_platform::View), WebSurfaceError> {
+    // SAFETY: takes no arguments and returns a transfer-full display or null.
+    let raw_display = unsafe { ffi::wpe_display_headless_new() };
+    if raw_display.is_null() {
         return Err(WebSurfaceError::Platform(
             "wpe_display_headless_new() returned null; no headless WPE display available".into(),
         ));
     }
+    // SAFETY: `raw_display` is a non-null transfer-full WPEDisplay, adopted once.
+    let display: wpe_platform::Display = unsafe { from_glib_full(raw_display) };
 
-    // 2. Ephemeral network session — avoids WebKit auto-creating a persistent
-    //    default WebsiteDataStore (whose destructor asserts during atexit teardown).
-    let network_session = unsafe { ffi::webkit_network_session_new_ephemeral() };
-
-    // 2b. Explicit WebContext so we can register custom URL scheme handlers
-    //     BEFORE the WebView is built. Without an explicit context here the
-    //     WebView would auto-create a default one — and scheme handlers must
-    //     be registered before first navigation, so registering on the
-    //     auto-created context after the fact is racy with whatever the
-    //     WebView loads at startup. `webkit_web_context_new` is
-    //     transfer-full; we hold the ref through the `g_object_new` call
-    //     below (which makes the WebView take its own) and release ours
-    //     afterwards, mirroring the display/network-session dance.
-    let context = unsafe { ffi::webkit_web_context_new() };
-    if context.is_null() {
-        unsafe {
-            glib::gobject_ffi::g_object_unref(display as *mut glib::gobject_ffi::GObject);
-            glib::gobject_ffi::g_object_unref(network_session as *mut glib::gobject_ffi::GObject);
-        }
-        return Err(WebSurfaceError::Platform(
-            "webkit_web_context_new() returned null".into(),
-        ));
-    }
-    // Register host-supplied scheme handlers on the fresh context before
-    // we hand it to the WebView. Empty map is a no-op.
+    let context = WebContext::new();
     if !url_schemes.is_empty() {
-        super::scheme_handler::register_all(context, url_schemes);
+        super::scheme_handler::register_all(&context, url_schemes);
     }
+    let webview = WebView::builder()
+        .display(&display)
+        .network_session(&NetworkSession::new_ephemeral())
+        .web_context(&context)
+        .build();
 
-    // 3. Fetch the WebKitWebView GType at runtime (most version-robust path).
-    let webview_gtype: glib::Type = unsafe { from_glib(ffi::webkit_web_view_get_type()) };
-
-    // 4. Construct the WebView with its `display`, `network-session`, and
-    //    `web-context` construct properties. Variadic g_object_new sidesteps
-    //    building a GValue array by hand and lets the property setter
-    //    transform-check the display pointer.
-    let raw_obj = unsafe {
-        glib::gobject_ffi::g_object_new(
-            webview_gtype.into_glib(),
-            c"display".as_ptr(),
-            display,
-            c"network-session".as_ptr(),
-            network_session,
-            c"web-context".as_ptr(),
-            context,
-            std::ptr::null::<c_char>(),
-        )
-    };
-    if raw_obj.is_null() {
-        // SAFETY: display, network_session, and context are valid transfer-full
-        // GObject pointers from the *_new constructors above; g_object_new did
-        // not adopt them into a returned object, so release our refs before
-        // bailing.
-        unsafe {
-            glib::gobject_ffi::g_object_unref(display as *mut glib::gobject_ffi::GObject);
-            glib::gobject_ffi::g_object_unref(network_session as *mut glib::gobject_ffi::GObject);
-            glib::gobject_ffi::g_object_unref(context as *mut glib::gobject_ffi::GObject);
-        }
-        return Err(WebSurfaceError::Platform(
-            "g_object_new returned null for WebKitWebView".into(),
-        ));
-    }
-
-    // 5. Take ownership of the freshly-constructed object.
-    let webview: glib::Object = unsafe { from_glib_full(raw_obj) };
-
-    // 6. Release the transfer-full refs we received from the *_new constructors.
-    //    g_object_new took its own ref on each construct-property object, so the
-    //    WebView retains display, network_session, AND context for its lifetime.
-    //    We must release our transfer-full refs or they leak.
-    //    NOTE: capture `display` for the binding check (step 7) BEFORE unreffing;
-    //    the pointer remains valid to compare because the WebView holds a ref.
-    unsafe {
-        // SAFETY: all three are valid GObject pointers obtained from
-        // transfer-full constructors above. The WebView has incremented their
-        // refcounts via g_object_new, so unreffing here is safe and correct.
-        glib::gobject_ffi::g_object_unref(display as *mut glib::gobject_ffi::GObject);
-        glib::gobject_ffi::g_object_unref(network_session as *mut glib::gobject_ffi::GObject);
-        glib::gobject_ffi::g_object_unref(context as *mut glib::gobject_ffi::GObject);
-    }
-
-    // 7. Get the raw WebKitWebView pointer (borrowed from the owned `webview`).
-    // SAFETY: `webview` is a valid GObject of type WebKitWebView; the cast is
-    // safe because we just constructed it with webkit_web_view_get_type().
-    let raw_webview: *mut ffi::WebKitWebView =
-        glib::translate::ToGlibPtr::<*mut glib::gobject_ffi::GObject>::to_glib_none(&webview).0
-            as *mut _;
-
-    // 8. Guard: verify the WebView actually bound to our headless display.
-    // SAFETY: raw_webview is a borrowed pointer valid for the lifetime of `webview`.
-    let bound = unsafe { ffi::webkit_web_view_get_display(raw_webview) };
-    if bound != display {
+    if webview.display().as_ref() != Some(&display) {
         return Err(WebSurfaceError::Platform(
             "WebView did not bind to the headless display".into(),
         ));
     }
-
-    // 9. Get the WPEView from the WebView.
-    // SAFETY: raw_webview is a borrowed pointer valid for the lifetime of `webview`.
-    let view = unsafe { ffi::webkit_web_view_get_wpe_view(raw_webview) };
-    if view.is_null() {
-        return Err(WebSurfaceError::Platform(
-            "WebView exposed no WPEView".into(),
-        ));
-    }
-
+    let view = webview
+        .wpe_view()
+        .ok_or_else(|| WebSurfaceError::Platform("WebView exposed no WPEView".into()))?;
     Ok((webview, view))
 }
 
-/// Convert a rendered `WPEBufferDMABuf` into a producer-owned [`DmaBufImage`] by
-/// `dup()`-ing each plane fd so the imported texture owns descriptors
-/// independent of WPE's buffer pool. `buffer_base` is the same buffer cast to
-/// the `WPEBuffer` base type (used for width/height).
-///
-/// SAFETY: both pointers must be valid (non-null, of the matching WPE type) for
-/// the duration of the call.
-unsafe fn dmabuf_to_image(
-    dmabuf: *mut ffi::WPEBufferDMABuf,
-    buffer_base: *mut ffi::WPEBuffer,
-) -> Option<DmaBufImage> {
-    let width = unsafe { ffi::wpe_buffer_get_width(buffer_base) };
-    let height = unsafe { ffi::wpe_buffer_get_height(buffer_base) };
-    if width <= 0 || height <= 0 {
+/// Convert a rendered `WPEBufferDMABuf` into a producer-owned [`DmaBufImage`]
+/// by duplicating each plane fd, so the imported texture owns descriptors
+/// independent of WPE's buffer pool.
+fn dmabuf_to_image(dmabuf: &BufferDMABuf) -> Option<DmaBufImage> {
+    let (width, height) = (dmabuf.width(), dmabuf.height());
+    if width <= 0 || height <= 0 || dmabuf.n_planes() == 0 {
         return None;
     }
-    let n_planes = unsafe { ffi::wpe_buffer_dma_buf_get_n_planes(dmabuf) };
-    if n_planes == 0 {
-        return None;
-    }
-    let source_planes = (0..n_planes)
-        .map(|i| {
-            (
-                unsafe { ffi::wpe_buffer_dma_buf_get_fd(dmabuf, i) },
-                unsafe { ffi::wpe_buffer_dma_buf_get_offset(dmabuf, i) },
-                unsafe { ffi::wpe_buffer_dma_buf_get_stride(dmabuf, i) },
-            )
-        })
+    let source_planes = (0..dmabuf.n_planes())
+        .map(|i| (dmabuf.fd(i), dmabuf.offset(i), dmabuf.stride(i)))
         .collect::<Vec<_>>();
-    // `OwnedFd` keeps every successful duplication owned while the whole
-    // multi-plane handoff is assembled. A later dup failure therefore closes
-    // the earlier descriptors instead of leaking them out of this callback.
-    let (buffers, planes) = duplicate_plane_fds(source_planes, |fd| unsafe { libc::dup(fd) })?;
+    let (buffers, planes) = duplicate_plane_fds(source_planes, |fd| {
+        if fd < 0 {
+            return None;
+        }
+        // SAFETY: `fd` is a live plane descriptor the WPE buffer owns while
+        // `dmabuf` is borrowed for this call.
+        unsafe { BorrowedFd::borrow_raw(fd) }
+            .try_clone_to_owned()
+            .ok()
+    })?;
     DmaBufImage::from_owned_buffers(
         dpi::PhysicalSize::new(width as u32, height as u32),
-        // WPE's default headless buffer is BGRA; corrected against the observed
-        // fourcc in Task 6 if the runtime smoke shows otherwise.
+        // WPE's default headless buffer is BGRA.
         wgpu::TextureFormat::Bgra8UnormSrgb,
-        unsafe { ffi::wpe_buffer_dma_buf_get_format(dmabuf) },
-        unsafe { ffi::wpe_buffer_dma_buf_get_modifier(dmabuf) },
+        dmabuf.format(),
+        dmabuf.modifier(),
         buffers,
         planes,
         0, // assigned on submit
@@ -249,141 +138,69 @@ unsafe fn dmabuf_to_image(
 }
 
 /// Duplicate a set of borrowed DMABUF plane descriptors into a new owned
-/// descriptor table and index-only plane metadata.
-///
-/// Keeping the intermediate descriptors in [`OwnedFd`] is important: this
-/// helper has one fallible operation per plane, and any earlier successful
-/// duplicate must close if a later operation fails.
+/// descriptor table and index-only plane metadata. Each duplicate is an
+/// [`OwnedFd`] from the start, so a later failure closes the earlier ones.
 fn duplicate_plane_fds(
     source_planes: impl IntoIterator<Item = (i32, u32, u32)>,
-    mut duplicate: impl FnMut(i32) -> i32,
+    mut duplicate: impl FnMut(i32) -> Option<OwnedFd>,
 ) -> Option<(Vec<OwnedFd>, Vec<DmaBufPlane>)> {
-    let mut owned_planes = Vec::new();
-    for (source_fd, offset, stride) in source_planes {
-        let fd = duplicate(source_fd);
-        if fd < 0 {
-            return None;
-        }
-        // SAFETY: a successful `duplicate` result is a newly owned file
-        // descriptor. It remains owned by this local until we intentionally
-        // transfer it below.
-        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-        owned_planes.push((fd, offset, stride));
+    let mut buffers = Vec::new();
+    let mut planes = Vec::new();
+    for (buffer_index, (source_fd, offset, stride)) in source_planes.into_iter().enumerate() {
+        buffers.push(duplicate(source_fd)?);
+        planes.push(DmaBufPlane::new(buffer_index, offset, stride));
     }
-    let planes = owned_planes
-        .iter()
-        .enumerate()
-        .map(|(buffer_index, (_, offset, stride))| DmaBufPlane::new(buffer_index, *offset, *stride))
-        .collect();
-    let buffers = owned_planes.into_iter().map(|(fd, _, _)| fd).collect();
     Some((buffers, planes))
 }
 
 /// Connect the `WPEView::buffer-rendered` frame seam.
 ///
-/// `view_obj` is the [`glib::Object`] view of the `WPEView`; `view` is the raw
-/// pointer; `sink` is a clone of the producer's [`FrameSink`](super::producer::FrameSink).
-/// The closure duplicates native plane fds and retains one GObject reference
-/// to the current WPE buffer for a synchronous CPU fallback. WPE's headless
-/// view owns buffer-release notification and releases the previous committed
-/// buffer before delivering the next `buffer-rendered` callback; Scry never
-/// calls `wpe_view_buffer_released` itself. The connection persists on the
-/// underlying GObject for as long as the view is alive.
-pub(super) fn connect_buffer_rendered(view_obj: &glib::Object, sink: super::producer::FrameSink) {
-    use glib::translate::ToGlibPtr;
+/// The closure duplicates native plane fds and retains one reference to the
+/// current WPE buffer for a synchronous CPU fallback. WPE's headless view owns
+/// buffer-release notification and releases the previous committed buffer
+/// before delivering the next `buffer-rendered` callback; Scry never calls
+/// `wpe_view_buffer_released` itself.
+pub(super) fn connect_buffer_rendered(view: &wpe_platform::View, sink: super::producer::FrameSink) {
+    use std::sync::atomic::Ordering;
+    use wpe_platform::ViewExt;
 
-    // GType of WPEBufferDMABuf, resolved once and captured by the closure so the
-    // per-frame downcast is a cheap `is_a` check.
-    let dmabuf_gtype: glib::Type = unsafe { from_glib(ffi::wpe_buffer_dma_buf_get_type()) };
-    let shm_gtype: glib::Type = unsafe { from_glib(ffi::wpe_buffer_shm_get_type()) };
-
-    // The closure is `'static` (no borrow of `view_obj`). WPE invokes `buffer-rendered` on
-    // the view's affine main context (the same thread the producer pumps), so
-    // sharing the raw pointer here is sound for this single-threaded model.
-    view_obj.connect_closure(
-        "buffer-rendered",
-        false,
-        glib::closure_local!(move |_v: glib::Object, buffer: glib::Object| {
-            let raw_buf: *mut ffi::WPEBuffer =
-                ToGlibPtr::<*mut glib::gobject_ffi::GObject>::to_glib_none(&buffer).0
-                    as *mut ffi::WPEBuffer;
-            if sink
-                .cpu_requested
-                .load(std::sync::atomic::Ordering::Acquire)
-            {
-                if let Ok(mut slot) = sink.pending_wpe_buffer.lock() {
-                    slot.take();
-                }
-                let cpu_frame = unsafe {
-                    buffer_to_cpu_frame(
-                        raw_buf,
-                        buffer.type_().is_a(dmabuf_gtype),
-                        buffer.type_().is_a(shm_gtype),
-                    )
-                };
-                match cpu_frame {
-                    Ok(frame) => sink.submit_cpu(frame),
-                    Err(error) => sink.submit_cpu_error(error),
-                }
-                return;
+    view.connect_buffer_rendered(move |_view, buffer| {
+        if sink.cpu_requested.load(Ordering::Acquire) {
+            sink.pending_wpe_buffer.borrow_mut().take();
+            match buffer_to_cpu_frame(buffer) {
+                Ok(frame) => sink.submit_cpu(frame),
+                Err(error) => sink.submit_cpu_error(error),
             }
+            return;
+        }
 
-            let is_dmabuf = buffer.type_().is_a(dmabuf_gtype);
-            let is_shm = buffer.type_().is_a(shm_gtype);
-            if !is_dmabuf && !is_shm {
-                if let Ok(mut slot) = sink.pending_wpe_buffer.lock() {
-                    slot.take();
-                }
-                return;
-            }
+        let dmabuf = buffer.downcast_ref::<BufferDMABuf>();
+        if dmabuf.is_none() && !buffer.is::<BufferSHM>() {
+            sink.pending_wpe_buffer.borrow_mut().take();
+            return;
+        }
+        let image = dmabuf.and_then(dmabuf_to_image);
+        let generation = sink.generation.fetch_add(1, Ordering::Relaxed) + 1;
+        *sink.pending_wpe_buffer.borrow_mut() = Some(super::producer::PendingWpeBuffer {
+            buffer: buffer.clone(),
+            generation,
+            has_native_frame: image.is_some(),
+        });
 
-            let image = if is_dmabuf {
-                let raw_dmabuf = raw_buf as *mut ffi::WPEBufferDMABuf;
-                unsafe { dmabuf_to_image(raw_dmabuf, raw_buf) }
-            } else {
-                None
-            };
-            let generation = sink
-                .generation
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                + 1;
-            let mut retained = match sink.pending_wpe_buffer.lock() {
-                Ok(slot) => slot,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            *retained = Some(super::producer::PendingWpeBuffer {
-                buffer: buffer.clone(),
-                is_dmabuf,
-                is_shm,
-                generation,
-                has_native_frame: image.is_some(),
-            });
-            drop(retained);
-
-            if let Some(mut image) = image {
-                image.set_generation(generation);
-                sink.submit(image);
-            }
-        }),
-    );
+        if let Some(mut image) = image {
+            image.set_generation(generation);
+            sink.submit(image);
+        }
+    });
 }
 
 /// Copy one readable current WPE buffer into tightly packed RGBA. WPE 2.54's
-/// pixel API supports GBM-backed ARGB/XRGB DMABUFs
-/// and ARGB SHM buffers; unsupported builds/formats return a runtime error.
-pub(super) unsafe fn buffer_to_cpu_frame(
-    buffer: *mut ffi::WPEBuffer,
-    is_dmabuf: bool,
-    is_shm: bool,
+/// pixel API supports GBM-backed ARGB/XRGB DMABUFs and ARGB SHM buffers;
+/// unsupported builds/formats return a runtime error.
+pub(super) fn buffer_to_cpu_frame(
+    buffer: &wpe_platform::Buffer,
 ) -> Result<super::producer::CpuFrame, String> {
-    use std::ffi::CStr;
-    use std::slice;
-
-    if !is_dmabuf && !is_shm {
-        return Err("WPE buffer type has no CPU pixel import implementation".into());
-    }
-    let width = unsafe { ffi::wpe_buffer_get_width(buffer) };
-    let height = unsafe { ffi::wpe_buffer_get_height(buffer) };
+    let (width, height) = (buffer.width(), buffer.height());
     if width <= 0 || height <= 0 {
         return Err(format!(
             "WPE buffer has invalid dimensions {width}x{height}"
@@ -392,57 +209,37 @@ pub(super) unsafe fn buffer_to_cpu_frame(
     // DRM_FORMAT_ARGB8888 and DRM_FORMAT_XRGB8888 as DRM FourCC values.
     const DRM_FORMAT_ARGB8888: u32 = 0x3432_5241;
     const DRM_FORMAT_XRGB8888: u32 = 0x3432_5258;
-    // WPE_PIXEL_FORMAT_ARGB8888 is the sole WPE SHM pixel format.
-    const WPE_PIXEL_FORMAT_ARGB8888: i32 = 0;
-    let opaque_alpha = if is_dmabuf {
-        let dmabuf = buffer as *mut ffi::WPEBufferDMABuf;
-        match unsafe { ffi::wpe_buffer_dma_buf_get_format(dmabuf) } {
+    let opaque_alpha = if let Some(dmabuf) = buffer.downcast_ref::<BufferDMABuf>() {
+        match dmabuf.format() {
             DRM_FORMAT_ARGB8888 => false,
             DRM_FORMAT_XRGB8888 => true,
             other => return Err(format!("WPE DMABUF FourCC {other:#x} is not CPU-readable")),
         }
-    } else {
-        let shm = buffer as *mut ffi::WPEBufferSHM;
-        let format = unsafe { ffi::wpe_buffer_shm_get_format(shm) };
-        if format != WPE_PIXEL_FORMAT_ARGB8888 {
-            return Err(format!("WPE SHM format {format} is not CPU-readable"));
+    } else if let Some(shm) = buffer.downcast_ref::<BufferSHM>() {
+        let format = shm.format();
+        if format != PixelFormat::Argb8888 {
+            return Err(format!("WPE SHM format {format:?} is not CPU-readable"));
         }
         false
+    } else {
+        return Err("WPE buffer type has no CPU pixel import implementation".into());
     };
 
-    let mut error = std::ptr::null_mut();
-    let bytes = unsafe { ffi::wpe_buffer_import_to_pixels(buffer, &mut error) };
-    if bytes.is_null() {
-        let detail = if error.is_null() {
-            "WPE returned no pixel buffer".to_string()
-        } else {
-            let message = unsafe { (*error).message };
-            let detail = if message.is_null() {
-                "WPE pixel import failed".to_string()
-            } else {
-                unsafe { CStr::from_ptr(message) }
-                    .to_string_lossy()
-                    .into_owned()
-            };
-            unsafe { glib::ffi::g_error_free(error) };
-            detail
-        };
-        return Err(detail);
-    }
-    let mut length = 0usize;
-    let data = unsafe { glib::ffi::g_bytes_get_data(bytes, &mut length) } as *const u8;
+    let bytes = buffer
+        .import_to_pixels()
+        .map_err(|error| error.message().to_owned())?;
     let expected = (width as usize)
         .checked_mul(height as usize)
         .and_then(|pixels| pixels.checked_mul(4))
         .ok_or_else(|| "WPE pixel dimensions overflow host address space".to_string())?;
-    if data.is_null() || length != expected {
+    if bytes.len() != expected {
         return Err(format!(
-            "WPE pixel import returned {length} bytes, expected {expected}"
+            "WPE pixel import returned {} bytes, expected {expected}",
+            bytes.len()
         ));
     }
-    let source = unsafe { slice::from_raw_parts(data, length) };
-    let mut rgba = vec![0; length];
-    for (src, dst) in source.chunks_exact(4).zip(rgba.chunks_exact_mut(4)) {
+    let mut rgba = vec![0; expected];
+    for (src, dst) in bytes.chunks_exact(4).zip(rgba.chunks_exact_mut(4)) {
         // ARGB8888/XRGB8888 are little-endian BGRA/BGRX byte order.
         dst[0] = src[2];
         dst[1] = src[1];
@@ -461,20 +258,13 @@ pub(super) unsafe fn buffer_to_cpu_frame(
 /// Snapshot the retained current buffer without pumping the GLib context.
 /// This must run synchronously after a native import failure, before the host
 /// can pump a later `buffer-rendered` event that advances WPE's committed
-/// buffer. The retained GObject reference is dropped after the pixel copy;
-/// release notification remains owned by the WPE headless view.
+/// buffer. The retained reference is dropped after the pixel copy; release
+/// notification remains owned by the WPE headless view.
 pub(super) fn take_retained_buffer_cpu_frame(
     sink: &super::producer::FrameSink,
 ) -> Option<Result<super::producer::CpuFrame, String>> {
-    use glib::translate::ToGlibPtr;
-
-    let pending = match sink.pending_wpe_buffer.lock() {
-        Ok(mut slot) => slot.take(),
-        Err(poisoned) => poisoned.into_inner().take(),
-    }?;
-    let raw_buf: *mut ffi::WPEBuffer =
-        ToGlibPtr::<*mut glib::gobject_ffi::GObject>::to_glib_none(&pending.buffer).0 as *mut _;
-    Some(unsafe { buffer_to_cpu_frame(raw_buf, pending.is_dmabuf, pending.is_shm) })
+    let pending = sink.pending_wpe_buffer.borrow_mut().take()?;
+    Some(buffer_to_cpu_frame(&pending.buffer))
 }
 
 #[cfg(test)]
@@ -483,35 +273,33 @@ mod tests {
 
     #[test]
     fn partial_duplicate_failure_closes_earlier_descriptors() {
+        use std::os::fd::{AsFd, AsRawFd};
         let _fd_lock = crate::lock_fd_table();
-        let mut source = [0; 2];
-        assert_eq!(unsafe { libc::pipe(source.as_mut_ptr()) }, 0);
+        let (read, _write) = std::io::pipe().expect("pipe");
+        let read: std::os::fd::OwnedFd = read.into();
         let first_duplicate = Cell::new(-1);
         let calls = Cell::new(0);
-        let result =
-            super::duplicate_plane_fds(vec![(source[0], 0, 16), (source[0], 16, 16)], |fd| {
-                let call = calls.get();
-                calls.set(call + 1);
-                if call == 0 {
-                    let duplicated = unsafe { libc::dup(fd) };
-                    first_duplicate.set(duplicated);
-                    duplicated
-                } else {
-                    -1
-                }
-            });
+        let source = read.as_raw_fd();
+        let result = super::duplicate_plane_fds(vec![(source, 0, 16), (source, 16, 16)], |_| {
+            let call = calls.get();
+            calls.set(call + 1);
+            if call == 0 {
+                let duplicated = read.as_fd().try_clone_to_owned().ok()?;
+                first_duplicate.set(duplicated.as_raw_fd());
+                Some(duplicated)
+            } else {
+                None
+            }
+        });
 
         assert!(result.is_none());
         assert!(first_duplicate.get() >= 0);
         assert_eq!(
+            // SAFETY: F_GETFD only queries the descriptor table.
             unsafe { libc::fcntl(first_duplicate.get(), libc::F_GETFD) },
             -1,
             "the first successful duplicate must close after the next dup fails"
         );
-        unsafe {
-            libc::close(source[0]);
-            libc::close(source[1]);
-        }
     }
 
     /// End-to-end runtime smoke for 4c.3: construct a headless producer,

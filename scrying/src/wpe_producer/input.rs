@@ -7,19 +7,18 @@
 //! Input forwarding (keyboard + pointer + scroll) for the WPE producer.
 //!
 //! Translates scrying's `KeyboardInput` / `MouseInput` / `PointerInput`
-//! into `wpe_event_*_new` constructions and dispatches via
-//! `wpe_view_event(view, ev)`. Touch / drag / IME / pen-pressure /
+//! into WPE events and dispatches them on the view. Touch / drag / IME / pen-pressure /
 //! cursor-shape are explicitly deferred (see the 4c.4 spec).
 //!
 //! Dispatch is single-threaded — the producer is `!Send` by design
 //! (model A), so callers must invoke these from the producer's
 //! construction thread.
 
-use super::ffi;
 use crate::{
     KeyEventKind, KeyboardInput, MouseEventKind, MouseInput, PointerDevice, PointerEventKind,
     PointerInput, WebSurfaceError,
 };
+use wpe_platform::{Event, EventType, InputSource, Modifiers, ViewExt};
 
 // ============================================================================
 // Pure-Rust translation helpers (unit-testable; no FFI dependency).
@@ -88,15 +87,15 @@ pub(super) fn wheel_deltas(ev: &MouseInput) -> (f64, f64) {
 /// flag. Returns `None` for pointer kinds we don't dispatch
 /// (Enter/Leave/CaptureChanged — those aren't input dispatch in WPE's
 /// model: WPE emits enter/leave; hosts don't send them).
-pub(super) fn pointer_kind_to_wpe(kind: PointerEventKind) -> Option<(i32, bool)> {
+pub(super) fn pointer_kind_to_wpe(kind: PointerEventKind) -> Option<(EventType, bool)> {
     // (wpe-type, is_move)
     match kind {
-        PointerEventKind::Update => Some((ffi::WPE_EVENT_POINTER_MOVE, true)),
+        PointerEventKind::Update => Some((EventType::PointerMove, true)),
         // MVP: WPE has no `Activate` concept; treat the same as `Down`.
         PointerEventKind::Down | PointerEventKind::Activate => {
-            Some((ffi::WPE_EVENT_POINTER_DOWN, false))
+            Some((EventType::PointerDown, false))
         },
-        PointerEventKind::Up => Some((ffi::WPE_EVENT_POINTER_UP, false)),
+        PointerEventKind::Up => Some((EventType::PointerUp, false)),
         _ => None,
     }
 }
@@ -105,14 +104,12 @@ pub(super) fn pointer_kind_to_wpe(kind: PointerEventKind) -> Option<(i32, bool)>
 /// event type set has `DOWN/UP/MOVE/CANCEL` rather than the pointer
 /// set's `DOWN/UP/MOVE/ENTER/LEAVE`. Map `Leave` → `TOUCH_CANCEL`
 /// (the closest analogue: the touch sequence is being abandoned).
-pub(super) fn touch_kind_to_wpe(kind: PointerEventKind) -> Option<i32> {
+pub(super) fn touch_kind_to_wpe(kind: PointerEventKind) -> Option<EventType> {
     match kind {
-        PointerEventKind::Update => Some(ffi::WPE_EVENT_TOUCH_MOVE),
-        PointerEventKind::Down | PointerEventKind::Activate => Some(ffi::WPE_EVENT_TOUCH_DOWN),
-        PointerEventKind::Up => Some(ffi::WPE_EVENT_TOUCH_UP),
-        PointerEventKind::Leave | PointerEventKind::CaptureChanged => {
-            Some(ffi::WPE_EVENT_TOUCH_CANCEL)
-        },
+        PointerEventKind::Update => Some(EventType::TouchMove),
+        PointerEventKind::Down | PointerEventKind::Activate => Some(EventType::TouchDown),
+        PointerEventKind::Up => Some(EventType::TouchUp),
+        PointerEventKind::Leave | PointerEventKind::CaptureChanged => Some(EventType::TouchCancel),
         // PointerEventKind::Enter has no touch analogue.
         _ => None,
     }
@@ -122,154 +119,97 @@ pub(super) fn touch_kind_to_wpe(kind: PointerEventKind) -> Option<i32> {
 // Dispatch entry points — called from the WpeProducer trait impl.
 // ============================================================================
 
-/// Build the WPEModifiers bitmask from scrying's `KeyModifierFlags`.
-/// Consumed by `dispatch_keyboard`; separated so it's testable without FFI.
-fn modifier_flags(m: crate::KeyModifierFlags) -> u32 {
-    let mut bits: u32 = 0;
-    if m.control {
-        bits |= ffi::WPE_MODIFIER_KEYBOARD_CONTROL;
-    }
-    if m.shift {
-        bits |= ffi::WPE_MODIFIER_KEYBOARD_SHIFT;
-    }
-    if m.alt {
-        bits |= ffi::WPE_MODIFIER_KEYBOARD_ALT;
-    }
-    if m.meta {
-        bits |= ffi::WPE_MODIFIER_KEYBOARD_META;
-    }
-    if m.caps_lock {
-        bits |= ffi::WPE_MODIFIER_KEYBOARD_CAPS_LOCK;
-    }
+/// Build the WPE modifier mask from scrying's `KeyModifierFlags`.
+fn modifier_flags(m: crate::KeyModifierFlags) -> Modifiers {
+    let mut bits = Modifiers::empty();
+    bits.set(Modifiers::KEYBOARD_CONTROL, m.control);
+    bits.set(Modifiers::KEYBOARD_SHIFT, m.shift);
+    bits.set(Modifiers::KEYBOARD_ALT, m.alt);
+    bits.set(Modifiers::KEYBOARD_META, m.meta);
+    bits.set(Modifiers::KEYBOARD_CAPS_LOCK, m.caps_lock);
     bits
 }
 
-/// SAFETY: `view` must be a non-null `WPEView*` valid for the current
-/// call. The constructed event is consumed by `wpe_view_event`
-/// (transfer-full); we don't unref it ourselves.
-pub(super) unsafe fn dispatch_keyboard(view: *mut ffi::WPEView, ev: &KeyboardInput) {
+pub(super) fn dispatch_keyboard(view: &wpe_platform::View, ev: &KeyboardInput) {
     let ty = match ev.kind {
-        KeyEventKind::Down => ffi::WPE_EVENT_KEYBOARD_KEY_DOWN,
-        KeyEventKind::Up => ffi::WPE_EVENT_KEYBOARD_KEY_UP,
+        KeyEventKind::Down => EventType::KeyboardKeyDown,
+        KeyEventKind::Up => EventType::KeyboardKeyUp,
         // ModifiersChanged is a state notification; WPE has no direct
         // "modifiers-only" event. Skip the dispatch (the next real key
         // event carries the updated modifier mask anyway).
         KeyEventKind::ModifiersChanged => return,
     };
-    // EMPIRICAL (4c.4 MVP): keyval = 0; rely on WebKit to derive from
-    // keycode internally. If a future test (4c.5 JS-message-back) shows
-    // text input doesn't reach the page, derive keyval from
-    // ev.characters or via xkb.
-    let keycode = ev.virtual_key_code;
-    let keyval: u32 = 0;
-    let modifiers = modifier_flags(ev.modifiers);
-    // SAFETY: this function's contract requires `view` to be the producer's live
-    // WPEView; the event is built from plain values.
-    let evt = unsafe {
-        ffi::wpe_event_keyboard_new(
-            ty,
-            view,
-            ffi::WPE_INPUT_SOURCE_KEYBOARD,
-            0,
-            modifiers,
-            keycode,
-            keyval,
-        )
-    };
-    if !evt.is_null() {
-        // SAFETY: `evt` is a non-null event just created for this live view, which
-        // takes it.
-        unsafe { ffi::wpe_view_event(view, evt) };
-    }
+    // keyval = 0: WebKit derives it from the keycode internally.
+    let event = Event::keyboard_new(
+        ty,
+        view,
+        InputSource::Keyboard,
+        0,
+        modifier_flags(ev.modifiers),
+        ev.virtual_key_code,
+        0,
+    );
+    view.event(&event);
 }
 
-/// SAFETY: same view validity contract as `dispatch_keyboard`.
-pub(super) unsafe fn dispatch_mouse(view: *mut ffi::WPEView, ev: &MouseInput) {
+pub(super) fn dispatch_mouse(view: &wpe_platform::View, ev: &MouseInput) {
     let (x, y) = (ev.point.0 as f64, ev.point.1 as f64);
-    match ev.kind {
+    let none = Modifiers::empty();
+    let event = match ev.kind {
         MouseEventKind::Wheel | MouseEventKind::HorizontalWheel => {
             let (dx, dy) = wheel_deltas(ev);
-            // SAFETY: this function's contract requires `view` to be the producer's live
-            // WPEView; the event is built from plain values.
-            let evt = unsafe {
-                ffi::wpe_event_scroll_new(
-                    view,
-                    ffi::WPE_INPUT_SOURCE_MOUSE,
-                    0, // time
-                    0, // modifiers
-                    dx,
-                    dy,
-                    0, // not precise
-                    0, // not stop
-                    x,
-                    y,
-                )
-            };
-            if !evt.is_null() {
-                // SAFETY: `evt` is a non-null event just created for this live view, which
-                // takes it.
-                unsafe { ffi::wpe_view_event(view, evt) };
-            }
+            Event::scroll_new(
+                view,
+                InputSource::Mouse,
+                0,
+                none,
+                dx,
+                dy,
+                false,
+                false,
+                x,
+                y,
+            )
         },
-        MouseEventKind::Move => {
-            // SAFETY: this function's contract requires `view` to be the producer's live
-            // WPEView; the event is built from plain values.
-            let evt = unsafe {
-                ffi::wpe_event_pointer_move_new(
-                    ffi::WPE_EVENT_POINTER_MOVE,
-                    view,
-                    ffi::WPE_INPUT_SOURCE_MOUSE,
-                    0, // time
-                    0, // modifiers
-                    x,
-                    y,
-                    0.0, // delta_x
-                    0.0, // delta_y
-                )
-            };
-            if !evt.is_null() {
-                // SAFETY: `evt` is a non-null event just created for this live view, which
-                // takes it.
-                unsafe { ffi::wpe_view_event(view, evt) };
-            }
-        },
+        MouseEventKind::Move => Event::pointer_move_new(
+            EventType::PointerMove,
+            view,
+            InputSource::Mouse,
+            0,
+            none,
+            x,
+            y,
+            0.0,
+            0.0,
+        ),
         kind => {
-            if let Some(button) = mouse_button_index(kind) {
-                let ty = if is_mouse_down(kind) {
-                    ffi::WPE_EVENT_POINTER_DOWN
-                } else {
-                    ffi::WPE_EVENT_POINTER_UP
-                };
-                let press_count = mouse_press_count(kind);
-                // SAFETY: this function's contract requires `view` to be the producer's live
-                // WPEView; the event is built from plain values.
-                let evt = unsafe {
-                    ffi::wpe_event_pointer_button_new(
-                        ty,
-                        view,
-                        ffi::WPE_INPUT_SOURCE_MOUSE,
-                        0, // time
-                        0, // modifiers
-                        button,
-                        x,
-                        y,
-                        press_count,
-                    )
-                };
-                if !evt.is_null() {
-                    // SAFETY: `evt` is a non-null event just created for this live view, which
-                    // takes it.
-                    unsafe { ffi::wpe_view_event(view, evt) };
-                }
-            }
-            // X-buttons and other kinds: silently no-op (MVP scope).
+            // X-buttons and other kinds: silently no-op.
+            let Some(button) = mouse_button_index(kind) else {
+                return;
+            };
+            let ty = if is_mouse_down(kind) {
+                EventType::PointerDown
+            } else {
+                EventType::PointerUp
+            };
+            Event::pointer_button_new(
+                ty,
+                view,
+                InputSource::Mouse,
+                0,
+                none,
+                button,
+                x,
+                y,
+                mouse_press_count(kind),
+            )
         },
-    }
+    };
+    view.event(&event);
 }
 
-/// SAFETY: same view validity contract. Touch dispatches via
-/// `wpe_event_touch_new` (sequence_id = `PointerInput.pointer_id`);
-/// mouse/pen dispatches via `wpe_event_pointer_{button,move}_new`.
+/// Touch dispatches a touch event (sequence_id = `PointerInput.pointer_id`);
+/// mouse and pen dispatch pointer button/move events.
 ///
 /// **Headless-display caveat:** on WPE 2.52.3 headless, the touch
 /// path through `wpe_view_event` blocks indefinitely (the headless
@@ -279,35 +219,29 @@ pub(super) unsafe fn dispatch_mouse(view: *mut ffi::WPEView, ev: &MouseInput) {
 /// in a non-headless target or behind a producer-provided
 /// `WPEGestureController` (via `wpe_view_set_gesture_controller`).
 /// Mouse/pen are unaffected.
-pub(super) unsafe fn dispatch_pointer(
-    view: *mut ffi::WPEView,
+pub(super) fn dispatch_pointer(
+    view: &wpe_platform::View,
     ev: &PointerInput,
 ) -> Result<(), WebSurfaceError> {
     let (x, y) = (ev.point.0 as f64, ev.point.1 as f64);
+    let none = Modifiers::empty();
 
     if ev.device == PointerDevice::Touch {
         let Some(ty) = touch_kind_to_wpe(ev.kind) else {
             return Ok(()); // Enter (no touch analogue) — silent no-op.
         };
-        // SAFETY: `view` valid for the producer's lifetime; the event is
-        // consumed by `wpe_view_event` (transfer-full).
-        let evt = unsafe {
-            ffi::wpe_event_touch_new(
-                ty,
-                view,
-                ffi::WPE_INPUT_SOURCE_TOUCHSCREEN,
-                0,             // time
-                0,             // modifiers
-                ev.pointer_id, // sequence_id — distinguishes simultaneous touches
-                x,
-                y,
-            )
-        };
-        if !evt.is_null() {
-            // SAFETY: `evt` is a non-null event just created for this live view, which
-            // takes it.
-            unsafe { ffi::wpe_view_event(view, evt) };
-        }
+        // sequence_id distinguishes simultaneous touches.
+        let event = Event::touch_new(
+            ty,
+            view,
+            InputSource::Touchscreen,
+            0,
+            none,
+            ev.pointer_id,
+            x,
+            y,
+        );
+        view.event(&event);
         return Ok(());
     }
 
@@ -315,31 +249,18 @@ pub(super) unsafe fn dispatch_pointer(
         return Ok(()); // Enter/Leave/CaptureChanged silently no-op
     };
     let source = match ev.device {
-        PointerDevice::Pen => ffi::WPE_INPUT_SOURCE_PEN,
+        PointerDevice::Pen => InputSource::Pen,
         // Touch handled above; Mouse is the remaining case.
-        _ => ffi::WPE_INPUT_SOURCE_MOUSE,
+        _ => InputSource::Mouse,
     };
-    let evt = if is_move {
-        // SAFETY: this function's contract requires `view` to be the producer's live
-        // WPEView; the event is built from plain values.
-        unsafe { ffi::wpe_event_pointer_move_new(ty, view, source, 0, 0, x, y, 0.0, 0.0) }
+    let event = if is_move {
+        Event::pointer_move_new(ty, view, source, 0, none, x, y, 0.0, 0.0)
     } else {
-        // Button 1 (left) for Activate/Down; Up uses the same button id.
-        // Press count: 1 for Down/Activate, 0 for Up.
-        let press_count = if ty == ffi::WPE_EVENT_POINTER_DOWN {
-            1
-        } else {
-            0
-        };
-        // SAFETY: this function's contract requires `view` to be the producer's live
-        // WPEView; the event is built from plain values.
-        unsafe { ffi::wpe_event_pointer_button_new(ty, view, source, 0, 0, 1, x, y, press_count) }
+        // Button 1 (left) for Activate/Down/Up; press count 1 for a press.
+        let press_count = u32::from(ty == EventType::PointerDown);
+        Event::pointer_button_new(ty, view, source, 0, none, 1, x, y, press_count)
     };
-    if !evt.is_null() {
-        // SAFETY: `evt` is a non-null event just created for this live view, which
-        // takes it.
-        unsafe { ffi::wpe_view_event(view, evt) };
-    }
+    view.event(&event);
     Ok(())
 }
 
@@ -421,15 +342,15 @@ mod tests {
     fn pointer_kind_translation() {
         assert_eq!(
             pointer_kind_to_wpe(PointerEventKind::Update),
-            Some((ffi::WPE_EVENT_POINTER_MOVE, true))
+            Some((EventType::PointerMove, true))
         );
         assert_eq!(
             pointer_kind_to_wpe(PointerEventKind::Down),
-            Some((ffi::WPE_EVENT_POINTER_DOWN, false))
+            Some((EventType::PointerDown, false))
         );
         assert_eq!(
             pointer_kind_to_wpe(PointerEventKind::Up),
-            Some((ffi::WPE_EVENT_POINTER_UP, false))
+            Some((EventType::PointerUp, false))
         );
         assert_eq!(pointer_kind_to_wpe(PointerEventKind::Enter), None);
         assert_eq!(pointer_kind_to_wpe(PointerEventKind::Leave), None);
@@ -441,29 +362,29 @@ mod tests {
         // Down/Up/Move map straightforwardly.
         assert_eq!(
             touch_kind_to_wpe(PointerEventKind::Down),
-            Some(ffi::WPE_EVENT_TOUCH_DOWN)
+            Some(EventType::TouchDown)
         );
         assert_eq!(
             touch_kind_to_wpe(PointerEventKind::Activate),
-            Some(ffi::WPE_EVENT_TOUCH_DOWN)
+            Some(EventType::TouchDown)
         );
         assert_eq!(
             touch_kind_to_wpe(PointerEventKind::Up),
-            Some(ffi::WPE_EVENT_TOUCH_UP)
+            Some(EventType::TouchUp)
         );
         assert_eq!(
             touch_kind_to_wpe(PointerEventKind::Update),
-            Some(ffi::WPE_EVENT_TOUCH_MOVE)
+            Some(EventType::TouchMove)
         );
         // Leave + CaptureChanged → TOUCH_CANCEL (the closest semantic
         // match: the touch sequence is being abandoned).
         assert_eq!(
             touch_kind_to_wpe(PointerEventKind::Leave),
-            Some(ffi::WPE_EVENT_TOUCH_CANCEL)
+            Some(EventType::TouchCancel)
         );
         assert_eq!(
             touch_kind_to_wpe(PointerEventKind::CaptureChanged),
-            Some(ffi::WPE_EVENT_TOUCH_CANCEL)
+            Some(EventType::TouchCancel)
         );
         // Enter has no touch analogue (touches don't "enter" a region
         // without a sequence start).

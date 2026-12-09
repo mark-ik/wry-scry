@@ -20,6 +20,16 @@ their records are archived under `archive_docs/2026-12-08/`. Whether the
 standalone `wpe-rs` bindings repository exists is unverified 2026-12-08.
 The 2026-12-05 native gates ran on WPEWebKit 2.54.3.
 
+Revised 2026-12-09 (Mark's ruling, refines option 2): the producer now uses
+the published `wpe-webkit` and `wpe-platform` 2.54 bindings (gtk-rs style,
+glib 0.22, maintained at git.sr.ht/~undeadleech/kumo), so the second track
+below exists outside this project. The inline FFI is down to the one symbol
+those bindings lack, `wpe_display_headless_new`. glib moved to 0.22 across
+scrying in the same change (webkit2gtk 3.1, gtk 0.19, soup3 0.9), which also
+lets `webkitgtk-fallback`, `webkit6` and `wpe` share one glib. The native WPE
+gates (`wpe_to_vulkan_roundtrip`, `wpe_cpu_transfer`, `wpe_input`) passed on
+WPEWebKit 2.54.4 after the move.
+
 ## The decision
 
 **Layered, two-track.** Don't conflate "unblock the scrying WPE

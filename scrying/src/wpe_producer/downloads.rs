@@ -20,7 +20,6 @@
 //!    declaration is gated on `#if !ENABLE(2022_GLIB_API)`). It now
 //!    lives on the per-WebView NetworkSession. The producer already
 //!    owns an ephemeral NetworkSession (built in `headless.rs`); we
-//!    fetch it back via `webkit_web_view_get_network_session` and
 //!    connect the signal there.
 //!
 //! 2. **`webkit_download_set_destination` requires an absolute path,
@@ -45,12 +44,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use glib::prelude::*;
-use glib::translate::ToGlibPtr;
+use wpe_webkit::{Download, NetworkSession};
 
 use crate::{DownloadId, NavigationEvent};
 
-use super::ffi;
 use super::navigation::NavState;
 
 /// Wire the NetworkSession `download-started` signal to the shared
@@ -58,84 +55,41 @@ use super::navigation::NavState;
 /// configured downloads directory, the shared `NavState`, and the
 /// shared monotonic-id counter.
 ///
-/// `network_session` is a [`glib::Object`] wrapper over the WebView's
-/// `WebKitNetworkSession`. The wrapper need only outlive this call —
-/// `connect_closure` registers the closure on the GObject itself,
-/// which is kept alive by the WebView for the producer's lifetime.
 pub(super) fn install(
-    network_session: &glib::Object,
+    network_session: &NetworkSession,
     downloads_dir: PathBuf,
     state: Rc<RefCell<NavState>>,
     next_id: Rc<Cell<u64>>,
 ) {
-    let closure = glib::RustClosure::new_local(move |values| {
-        // values: [session: GObject, download: WebKitDownload (GObject)]
-        let Some(download_value) = values.get(1) else {
-            return None;
-        };
-        let raw_download: *mut ffi::WebKitDownload = match download_value.get::<glib::Object>() {
-            Ok(obj) => {
-                // The Download GObject is owned by WebKit for the
-                // duration of the transfer. The per-Download signal
-                // closures we connect below take their own refs on
-                // the underlying object (via `connect_closure` on the
-                // wrapper we build here), so once `obj` drops at the
-                // end of this branch the Download still lives until
-                // `finished` / `failed` fires.
-                ToGlibPtr::<*mut glib::gobject_ffi::GObject>::to_glib_none(&obj).0
-                    as *mut ffi::WebKitDownload
-            }
-            Err(_) => std::ptr::null_mut(),
-        };
-        if raw_download.is_null() {
-            return None;
-        }
-        on_download_started(raw_download, &downloads_dir, &state, &next_id);
-        None
+    network_session.connect_download_started(move |_session, download| {
+        on_download_started(download, &downloads_dir, &state, &next_id);
     });
-    network_session.connect_closure("download-started", false, closure);
 }
 
 fn on_download_started(
-    raw_download: *mut ffi::WebKitDownload,
+    download: &Download,
     downloads_dir: &Path,
     state: &Rc<RefCell<NavState>>,
     next_id: &Rc<Cell<u64>>,
 ) {
-    let id_value = {
-        let v = next_id.get().saturating_add(1);
-        next_id.set(v);
-        v
-    };
+    let id_value = next_id.get().saturating_add(1);
+    next_id.set(id_value);
     let id = DownloadId(id_value);
 
-    // SAFETY: raw_download is a borrowed (transfer-none) GObject ptr
-    // owned by WebKit for the duration of the transfer.
-    let raw_request = unsafe { ffi::webkit_download_get_request(raw_download) };
-    let request_uri = if raw_request.is_null() {
-        String::new()
-    } else {
-        // SAFETY: `raw_request` is non-null (checked) and owned by the live download.
-        let raw_uri = unsafe { ffi::webkit_uri_request_get_uri(raw_request) };
-        cstr_to_string(raw_uri)
-    };
-
-    // SAFETY: `raw_download` is the live download WebKit passed to this handler.
-    let raw_response = unsafe { ffi::webkit_download_get_response(raw_download) };
-    let (suggested_filename, total_bytes_expected) = if raw_response.is_null() {
-        (format!("download-{id_value}"), None)
-    } else {
-        // SAFETY: `raw_response` is non-null (checked) and owned by the live download.
-        let raw_name = unsafe { ffi::webkit_uri_response_get_suggested_filename(raw_response) };
-        let name = if raw_name.is_null() {
-            format!("download-{id_value}")
-        } else {
-            cstr_to_string(raw_name)
-        };
-        // SAFETY: `raw_response` is non-null (checked) and owned by the live download.
-        let len = unsafe { ffi::webkit_uri_response_get_content_length(raw_response) };
-        (name, if len > 0 { Some(len) } else { None })
-    };
+    let request_uri = download
+        .request()
+        .and_then(|request| request.uri())
+        .map(String::from)
+        .unwrap_or_default();
+    let response = download.response();
+    let suggested_filename = response
+        .as_ref()
+        .and_then(|response| response.suggested_filename())
+        .map(String::from)
+        .unwrap_or_else(|| format!("download-{id_value}"));
+    let total_bytes_expected = response
+        .map(|response| response.content_length())
+        .filter(|len| *len > 0);
 
     let _ = std::fs::create_dir_all(downloads_dir);
     let destination_path = downloads_dir.join(&suggested_filename);
@@ -147,12 +101,7 @@ fn on_download_started(
     // WPE 2.52.3 / 2022 GLib API requires an absolute path here, not
     // a file:// URI — see module doc deviation #2.
     if let Some(path_str) = destination_path.to_str() {
-        if let Ok(c_path) = std::ffi::CString::new(path_str) {
-            // SAFETY: raw_download is a borrowed GObject ptr owned by
-            // WebKit; the C string is copied before set_destination
-            // returns.
-            unsafe { ffi::webkit_download_set_destination(raw_download, c_path.as_ptr()) };
-        }
+        download.set_destination(path_str);
     }
 
     state
@@ -166,136 +115,56 @@ fn on_download_started(
             total_bytes_expected,
         });
 
-    // Wrap the Download as a glib::Object so we can `connect_closure`
-    // on it. transfer-none -> from_glib_none adds a ref the wrapper
-    // releases on drop. Each connect_closure below installs a
-    // marshaller that keeps its own ref on the underlying GObject for
-    // as long as the connection lives (i.e. for the Download's
-    // lifetime), so the connections survive `download_obj` going out
-    // of scope at the end of this function.
-    // SAFETY: `raw_download` is live for this handler; `from_glib_none` adds the
-    // wrapper's own reference.
-    let download_obj: glib::Object = unsafe {
-        glib::translate::from_glib_none(raw_download as *mut glib::gobject_ffi::GObject)
-    };
-
     // Per-download progress throttle + cumulative-bytes counter.
-    let last_progress = Rc::new(Cell::new(Instant::now() - Duration::from_secs(1)));
-    let bytes_written = Rc::new(Cell::new(0u64));
-
-    {
-        let lp = last_progress.clone();
-        let bw = bytes_written.clone();
-        let progress_state = state.clone();
-        let total_bytes = total_bytes_expected;
-        // `received-data` signature: void (WebKitDownload*, guint64).
-        // Verified guint64 against
-        // `Source/WebKit/UIProcess/API/glib/WebKitDownload.cpp:381`
-        // (`webkitDownloadNotifyProgress(.., guint64)`).
-        let closure = glib::RustClosure::new_local(move |values| {
-            let Some(v) = values.get(1) else {
-                return None;
-            };
-            // `received-data`'s payload is a guint64 — extract as u64.
-            // If marshalling somehow lands a smaller width, fall back
-            // to zero (progress just skips a tick).
-            let n: u64 = v.get::<u64>().unwrap_or(0);
-            bw.set(bw.get().saturating_add(n));
-            let now = Instant::now();
-            if now.duration_since(lp.get()) >= Duration::from_millis(100) {
-                lp.set(now);
-                progress_state
-                    .borrow_mut()
-                    .events
-                    .push_back(NavigationEvent::DownloadProgress {
-                        id,
-                        bytes_written: bw.get(),
-                        total_bytes_expected: total_bytes,
-                    });
-            }
-            None
-        });
-        download_obj.connect_closure("received-data", false, closure);
-    }
-
-    {
-        let finished_state = state.clone();
-        let finished_dest = destination_path.clone();
-        let closure = glib::RustClosure::new_local(move |values| {
-            // `finished` signature: void (WebKitDownload*). The signal
-            // arg[0] is the Download; if we can extract a destination
-            // off it use that (it may have been altered by another
-            // handler), otherwise fall back to what we set originally.
-            let final_dest = values
-                .first()
-                .and_then(|v| v.get::<glib::Object>().ok())
-                .map(|obj| {
-                    let raw = ToGlibPtr::<*mut glib::gobject_ffi::GObject>::to_glib_none(&obj).0
-                        as *mut ffi::WebKitDownload;
-                    // SAFETY: raw is the Download ptr from the signal
-                    // arg, borrowed for the closure body.
-                    let raw_dest = unsafe { ffi::webkit_download_get_destination(raw) };
-                    if raw_dest.is_null() {
-                        finished_dest.clone()
-                    } else {
-                        let s = cstr_to_string(raw_dest);
-                        destination_uri_to_path(&s)
-                    }
-                })
-                .unwrap_or_else(|| finished_dest.clone());
-            finished_state
+    let last_progress = Cell::new(Instant::now() - Duration::from_secs(1));
+    let bytes_written = Cell::new(0u64);
+    let progress_state = state.clone();
+    download.connect_received_data(move |_download, n| {
+        bytes_written.set(bytes_written.get().saturating_add(n));
+        let now = Instant::now();
+        if now.duration_since(last_progress.get()) >= Duration::from_millis(100) {
+            last_progress.set(now);
+            progress_state
                 .borrow_mut()
                 .events
-                .push_back(NavigationEvent::DownloadFinished {
+                .push_back(NavigationEvent::DownloadProgress {
                     id,
-                    destination_path: final_dest,
-                    error: None,
+                    bytes_written: bytes_written.get(),
+                    total_bytes_expected,
                 });
-            None
-        });
-        download_obj.connect_closure("finished", false, closure);
-    }
+        }
+    });
 
-    {
-        let failed_state = state.clone();
-        let failed_dest = destination_path.clone();
-        // `failed` signature: void (WebKitDownload*, GError*). The
-        // GError landing in a `glib::Value` round-trips as a
-        // `glib::Error` we can read `.message()` off.
-        let closure = glib::RustClosure::new_local(move |values| {
-            let message = values
-                .get(1)
-                .and_then(|v| v.get::<glib::Error>().ok())
-                .map(|e| e.message().to_string())
-                .unwrap_or_else(|| "download failed".to_string());
-            failed_state
-                .borrow_mut()
-                .events
-                .push_back(NavigationEvent::DownloadFinished {
-                    id,
-                    destination_path: failed_dest.clone(),
-                    error: Some(message),
-                });
-            None
-        });
-        download_obj.connect_closure("failed", false, closure);
-    }
-}
+    // The destination may have been altered by another handler; prefer
+    // the download's own, falling back to what we set.
+    let finished_state = state.clone();
+    let finished_dest = destination_path.clone();
+    download.connect_finished(move |download| {
+        let destination_path = download
+            .destination()
+            .map(|dest| destination_uri_to_path(&dest))
+            .unwrap_or_else(|| finished_dest.clone());
+        finished_state
+            .borrow_mut()
+            .events
+            .push_back(NavigationEvent::DownloadFinished {
+                id,
+                destination_path,
+                error: None,
+            });
+    });
 
-/// Pull a Rust `String` out of a borrowed C string, returning an
-/// empty string for null. Lossy UTF-8 decode — the URIs and
-/// filenames WebKit hands us are conventionally valid UTF-8, but
-/// `to_string_lossy` is correctness-safe against the off-spec case.
-fn cstr_to_string(raw: *const std::os::raw::c_char) -> String {
-    if raw.is_null() {
-        return String::new();
-    }
-    // SAFETY: raw is a borrowed (transfer-none) NUL-terminated C
-    // string from a WebKit accessor; valid for the duration of the
-    // call.
-    unsafe { std::ffi::CStr::from_ptr(raw) }
-        .to_string_lossy()
-        .into_owned()
+    let failed_state = state.clone();
+    download.connect_failed(move |_download, error| {
+        failed_state
+            .borrow_mut()
+            .events
+            .push_back(NavigationEvent::DownloadFinished {
+                id,
+                destination_path: destination_path.clone(),
+                error: Some(error.message().to_owned()),
+            });
+    });
 }
 
 /// Strip a `file://` prefix off `uri`, returning a [`PathBuf`].
@@ -324,20 +193,9 @@ impl WpeProducer {
     /// GTK precedent.
     #[cfg(feature = "wpe")]
     pub fn download_url(&self, url: &str) -> Result<(), WebSurfaceError> {
-        use glib::translate::ToGlibPtr;
-        let raw_view: *mut ffi::WebKitWebView =
-            ToGlibPtr::<*mut glib::gobject_ffi::GObject>::to_glib_none(&self.handles.webview).0
-                as *mut _;
-        let c_url = std::ffi::CString::new(url).map_err(|_| {
-            WebSurfaceError::Platform("download_url: URL contained interior NUL".into())
-        })?;
-        // SAFETY: raw_view is borrowed from the owned webview;
-        // download_uri copies the URI string before returning. The
-        // returned Download pointer is transfer-none (WebKit owns it);
-        // we drop our local copy — the `download-started` closure has
-        // already wired the per-Download signal handlers.
-        let dl = unsafe { ffi::webkit_web_view_download_uri(raw_view, c_url.as_ptr()) };
-        if dl.is_null() {
+        // WebKit owns the returned Download; the `download-started`
+        // handler has already wired its per-download signals.
+        if wpe_webkit::WebViewExt::download_uri(&self.handles.webview, url).is_none() {
             return Err(WebSurfaceError::Platform(format!(
                 "WPE refused to download {url}"
             )));

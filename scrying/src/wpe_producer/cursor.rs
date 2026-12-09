@@ -13,15 +13,6 @@
 //! context flags, map them through [`shape_from_hit_test`] to the
 //! cross-platform [`crate::CursorShape`] enum, and stash the result
 //! in the producer's slot for `poll_cursor_shape` to drain.
-//!
-//! Signal-arg note: `WebKitHitTestResult` is a GObject-derived final
-//! type; the `glib::closure_local!` macro panics on non-registered
-//! `glib::ValueType` args (see the 4c.3 / 4c.5.a lesson). We follow
-//! the `script_message::install` pattern instead — a hand-rolled
-//! `RustClosure::new_local` over `&[glib::Value]`, pulling the
-//! HitTestResult out as a plain `glib::Object` and casting its raw
-//! GObject pointer to `*mut ffi::WebKitHitTestResult` for the
-//! `_get_context` call.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -29,7 +20,6 @@ use std::time::{Duration, Instant};
 
 use crate::CursorShape;
 
-use super::ffi;
 use super::producer::WpeProducer;
 
 // WebKit hit-test context bitmask values — verified against
@@ -51,42 +41,21 @@ const HIT_TEST_CONTEXT_SELECTION: u32 = 1 << 7;
 /// remembering the last raw context bitmask so a stream of moves
 /// over the same element doesn't churn the slot.
 pub(super) fn install(
-    webview: &glib::Object,
+    webview: &wpe_webkit::WebView,
     cursor_slot: &Rc<RefCell<Option<CursorShape>>>,
 ) {
-    use glib::prelude::*;
-    use glib::translate::ToGlibPtr;
+    use wpe_webkit::WebViewExt;
 
     let slot = cursor_slot.clone();
     let last = Rc::new(Cell::new(0u32));
-    let closure = glib::RustClosure::new_local(move |values| {
-        // values: [view: GObject, hit_test: WebKitHitTestResult (GObject),
-        //          modifiers: guint]
-        let Some(hit_value) = values.get(1) else { return None; };
-        let raw_hit: *mut ffi::WebKitHitTestResult = match hit_value.get::<glib::Object>() {
-            Ok(obj) => {
-                ToGlibPtr::<*mut glib::gobject_ffi::GObject>::to_glib_none(&obj).0
-                    as *mut ffi::WebKitHitTestResult
-            }
-            Err(_) => std::ptr::null_mut(),
-        };
-        if raw_hit.is_null() {
-            return None;
-        }
-        // SAFETY: `raw_hit` is a borrowed (transfer-none) GObject
-        // pointer valid for the duration of this closure body;
-        // `_get_context` is a pure accessor returning the cached
-        // bitmask the hit-test was constructed with.
-        let context = unsafe { ffi::webkit_hit_test_result_get_context(raw_hit) };
+    webview.connect_mouse_target_changed(move |_view, hit, _modifiers| {
+        let context = hit.context();
         if context == last.get() {
-            return None;
+            return;
         }
         last.set(context);
-        let shape = shape_from_hit_test(context);
-        *slot.borrow_mut() = Some(shape);
-        None
+        *slot.borrow_mut() = Some(shape_from_hit_test(context));
     });
-    webview.connect_closure("mouse-target-changed", false, closure);
 }
 
 impl WpeProducer {
