@@ -10,7 +10,7 @@
 
 **Tech Stack:** Rust 2024, hand-written `extern "C"` to `libWPEWebKit-2.0.so`, gated on `cfg(target_os = "linux") + feature = "wpe"`. glib 0.18 (already in tree).
 
-**Spec:** [`2026-06-04_phase4c4_input_mvp.md`](../../2026-06-04_phase4c4_input_mvp.md)
+**Spec:** [`2026-06-04_phase4c4_input_mvp.md`](../2026-12-08/2026-06-04_phase4c4_input_mvp.md)
 
 **Conventions:**
 - All FFI compiles only under `--features wpe`.
@@ -877,7 +877,7 @@ Replace with:
       cover the scrying-input → WPEEvent translation; runtime
       integration smoke `tests/wpe_input.rs` verifies dispatch
       doesn't crash the renderer. Spec
-      [`2026-06-04_phase4c4_input_mvp.md`](../../2026-06-04_phase4c4_input_mvp.md),
+      [`2026-06-04_phase4c4_input_mvp.md`](../2026-12-08/2026-06-04_phase4c4_input_mvp.md),
       plan [`2026-06-04_phase4c4_implementation_plan.md`](2026-06-04_phase4c4_implementation_plan.md).
       MVP punts keyval derivation (uses 0; WebKit derives from
       keycode), modifier routing (always 0), event timestamps

@@ -14,6 +14,24 @@ linux6 subcommand surface + parity matrix + README closure) shipped;
 4c.5.f (downloads-on-WPE, `e2780c6`) and 4c.6 (demo-wpe runtime probe,
 `118a274`) have landed.
 
+Revised 2026-12-08 against scrying 0.8.1 and the cue contract: both arcs
+are complete, so the sections from Context through Open questions are the
+original 2026-05-15 plan, kept for the record. What shipped differs from
+that plan in these ways. The producer uses the WPEPlatform headless API
+(`WPEDisplayHeadless`, `buffer-rendered`, `WPEBufferDMABuf`), not
+`WPEViewBackendDMABuf`. Frames carry no `VkSemaphore`
+(`SyncMechanism::None`). Input goes through `wpe_view_event`. WPE is
+installed from the `philn/wpewebkit` COPR, not a Flatpak SDK. Bindings are
+inline FFI with no published crates
+([decision](2026-05-20_phase4b_wpe_bindings_decision.md)), and the Vulkan
+import itself now lives in Graft. The deliverables checklist, Phase A and
+the preflight repair below are the current record, with one correction:
+checklist rows that call the headless resize vfunc unimplemented describe
+WPEWebKit 2.52.3. `docs/wpe-deployment.md` records that 2.52.5 and 2.54.0
+implement it, and the shipped `WpeProducer::resize` returns `Unsupported`. The per-phase specs are
+archived under `archive_docs/2026-12-08/`; open follow-ups are in the
+[improvement backlog](2026-06-28_improvement_backlog.md#carried-from-the-archived-phase-records-2026-12-08).
+
 This doc captures the plan for the Linux producer's only remaining
 structural row in the [parity matrix](2026-05-07_platform_ceilings.md#cross-platform-parity-matrix):
 `ImportedTexture` (the GPU-handoff frame contract). It supersedes the
@@ -211,7 +229,7 @@ scrying's needs anyway, the ecosystem benefit is "free."
 ### Goal
 
 Wire the existing
-[`wpe_producer`](../scrying/src/wpe_producer.rs) scaffold to a
+[`wpe_producer`](../scrying/src/wpe_producer/mod.rs) scaffold to a
 working WPEWebKit instance, with `WPEViewBackendDMABuf` exporting
 DMABUF fds + `VkSemaphore` opaque fds that flow through sub-phase
 4a's import path.
@@ -303,6 +321,14 @@ artifact.
 
 ## Open questions
 
+Settled as of 2026-12-08. The extension probe landed as 4a.3. Shared-fd
+multi-plane landed as 4a.x; disjoint-fd and YUV import are refused and
+tracked in `wgpu-graft/design_docs/2026-11-01_triplet_release_plan.md` (P6).
+An invalid-modifier frame falls back to linear in
+`scrying/src/native_frame/dmabuf.rs`. The bindings question is answered by
+the [4b decision](2026-05-20_phase4b_wpe_bindings_decision.md). The original
+questions follow.
+
 - **Vulkan extension probe surfacing**: today's `HostWgpuContext::new`
   doesn't gate `ImportedTexture` on the required VK extensions. We
   need to either probe at construction and downgrade capabilities,
@@ -346,7 +372,7 @@ artifact.
       Adds a transient acquire barrier from `VK_QUEUE_FAMILY_FOREIGN_EXT`
       between bind and texture wrap (Vulkan-spec discipline for taking
       ownership of producer-written DMABUFs). Spec
-      [`2026-06-04_phase4a_x_multiplane_dcc_import.md`](2026-06-04_phase4a_x_multiplane_dcc_import.md),
+      [`2026-06-04_phase4a_x_multiplane_dcc_import.md`](archive_docs/2026-12-08/2026-06-04_phase4a_x_multiplane_dcc_import.md),
       plan [`2026-06-04_phase4a_x_multiplane_dcc_plan.md`](archive_docs/2026-11-01/2026-06-04_phase4a_x_multiplane_dcc_plan.md).
       Import shape (size + format) verified on real WPE-on-AMD; pixel
       correctness BLOCKED on an upstream wgpu API gap —
@@ -375,15 +401,15 @@ artifact.
 - [x] **4c.2** `wpe_producer` frame seam wired on WPEPlatform headless
       (`buffer-rendered` signal → `WPEBufferDMABuf` → `DmaBufImage` →
       `FrameSink`); spec
-      [`2026-05-20_phase4c_wpe_platform_producer.md`](2026-05-20_phase4c_wpe_platform_producer.md),
+      [`2026-05-20_phase4c_wpe_platform_producer.md`](archive_docs/2026-12-08/2026-05-20_phase4c_wpe_platform_producer.md),
       plan [`2026-05-20_phase4c2_implementation_plan.md`](archive_docs/2026-11-01/2026-05-20_phase4c2_implementation_plan.md),
-      retrospective [`2026-06-03_phase4c2_retrospective.md`](2026-06-03_phase4c2_retrospective.md).
+      retrospective [`2026-06-03_phase4c2_retrospective.md`](archive_docs/2026-12-08/2026-06-03_phase4c2_retrospective.md).
       Smoke renders a real `DmaBufImage` (1024×768 XR24 on AMD-tiled
       modifier); explicit-sync stays dormant (no fence getter yet).
 - [x] **4c.3** Producer navigation (`navigate_to_string`,
       `navigate_to_url`, `poll_navigation_event`) + resize via
       `WPEToplevel`; spec
-      [`2026-06-03_phase4c3_navigation_resize.md`](2026-06-03_phase4c3_navigation_resize.md),
+      [`2026-06-03_phase4c3_navigation_resize.md`](archive_docs/2026-12-08/2026-06-03_phase4c3_navigation_resize.md),
       plan [`2026-06-03_phase4c3_implementation_plan.md`](archive_docs/2026-11-01/2026-06-03_phase4c3_implementation_plan.md).
       Empirical findings: (a) `WebKitLoadEvent` arrives in glib closures as
       the GObject enum type, not gint — required a hand-rolled
@@ -410,7 +436,7 @@ artifact.
       the scrying-input → WPEEvent translation; runtime integration
       smoke `tests/wpe_input.rs` (independent binary) verifies dispatch
       doesn't crash. Spec
-      [`2026-06-04_phase4c4_input_mvp.md`](2026-06-04_phase4c4_input_mvp.md),
+      [`2026-06-04_phase4c4_input_mvp.md`](archive_docs/2026-12-08/2026-06-04_phase4c4_input_mvp.md),
       plan [`2026-06-04_phase4c4_implementation_plan.md`](archive_docs/2026-11-01/2026-06-04_phase4c4_implementation_plan.md).
       MVP punts keyval derivation (uses 0; WebKit derives from
       keycode), event timestamps (always 0), touch input, drag input,
@@ -471,7 +497,7 @@ artifact.
         shim injection at document-start + `WpeProducer` queue +
         `post_web_message` / `poll_web_message` trait method impls +
         inherent `wait_for_web_message(timeout)`. Spec
-        [`2026-06-05_phase4c5a_script_message.md`](2026-06-05_phase4c5a_script_message.md).
+        [`2026-06-05_phase4c5a_script_message.md`](archive_docs/2026-12-08/2026-06-05_phase4c5a_script_message.md).
         End-to-end verified: `tests/wpe_input.rs` round-trips
         `window.chrome.webview.postMessage('hi from page')` → host's
         `wait_for_web_message` returning `Some("hi from page")` on a

@@ -10,7 +10,7 @@
 
 **Tech Stack:** Rust 2024, ash (Vulkan), libc (fstat/close), the existing wgpu+HostWgpuContext path.
 
-**Spec:** [`2026-06-04_phase4a_x_multiplane_dcc_import.md`](../../2026-06-04_phase4a_x_multiplane_dcc_import.md)
+**Spec:** [`2026-06-04_phase4a_x_multiplane_dcc_import.md`](../2026-12-08/2026-06-04_phase4a_x_multiplane_dcc_import.md)
 
 **Empirical foundation (commit `33668c5` probe):**
 ```
@@ -619,7 +619,7 @@ I (controller) will do this directly — it's a pure docs change with no subagen
       via N-entry plane_layouts. Flips the WPE round-trip from Outcome B
       (documented failure) to Outcome A (Ok + pixel-correct dodger-blue
       center sample). Spec
-      [`2026-06-04_phase4a_x_multiplane_dcc_import.md`](../../2026-06-04_phase4a_x_multiplane_dcc_import.md),
+      [`2026-06-04_phase4a_x_multiplane_dcc_import.md`](../2026-12-08/2026-06-04_phase4a_x_multiplane_dcc_import.md),
       plan [`2026-06-04_phase4a_x_multiplane_dcc_plan.md`](2026-06-04_phase4a_x_multiplane_dcc_plan.md).
       Disjoint-fd multi-plane / YUV ycbcr still deferred.
 ```

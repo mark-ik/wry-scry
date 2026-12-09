@@ -1,5 +1,7 @@
 # Phase 4c.5.a — Script-Message Bridge (WPE)
 
+**Archived 2026-12-08.** The WPE script-message bridge landed. Kept as written apart from this note and repointed links. Open follow-ups: [improvement backlog](../../2026-06-28_improvement_backlog.md#carried-from-the-archived-phase-records-2026-12-08).
+
 Port of `webkitgtk_producer/script_message.rs` to the WPE producer. The
 foundation for `4c.4.3` IME (text-input focus observability) and
 anything else needing JS↔host messaging. Direct port: GTK's

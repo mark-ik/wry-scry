@@ -1,5 +1,7 @@
 # Phase 4a.x — Multi-plane DRM-modifier DMABUF import (shared-fd / DCC)
 
+**Archived 2026-12-08.** Shared-fd multi-plane import landed and is pixel-verified on AMD Renoir/RADV. The import now lives in Graft (`grafting::vulkan_dmabuf`); disjoint-fd and YUV import are tracked in `wgpu-graft/design_docs/2026-11-01_triplet_release_plan.md` (P6). Kept as written apart from this note and repointed links. Open follow-ups: [improvement backlog](../../2026-06-28_improvement_backlog.md#carried-from-the-archived-phase-records-2026-12-08).
+
 Closes the round-trip Outcome B that's been a known-failing `#[ignore]`d
 test since the 4c.x integration smoke landed. Extends Phase 4a's
 `dmabuf::import` to handle the non-YUV multi-plane case where all plane

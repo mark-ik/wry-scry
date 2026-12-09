@@ -1,5 +1,7 @@
 # scrying
 
+<!-- Revised 2026-12-08 against scrying 0.8.1: registry version 0.8, macOS shared-event sync note, accessibility wording. -->
+
 Capability-driven system-webview adapter — scry into WebView2/WKWebView/WPE/WebKitGTK and surface frames the host renderer can consume.
 
 **macOS:** `WkWebViewProducer` starts in a native child overlay. It is visible
@@ -55,7 +57,7 @@ Linux WebKitGTK 4.1 build prerequisites on Debian/Ubuntu:
 sudo apt install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
 ```
 
-For wgpu 30 hosts, the registry dependency is `scrying = "0.7"`. The
+For wgpu 30 hosts, the registry dependency is `scrying = "0.8"`. The
 workspace demos share wgpu 30. The crate retains explicit `wgpu-28` and
 `wgpu-29` compatibility features for existing consumers; select those with
 default features disabled. `scrying::wgpu` re-exports the selected types.
@@ -165,8 +167,8 @@ The current honest limits are important: the two optional WebKitGTK producers
 do not expose correlated script results; WKWebView cannot perform an exact
 URL-scoped cookie read, open
 Safari Web Inspector or synthesize capture-mode drag payloads; WebView2's
-portable drag method cannot carry its required `IDataObject`; and none of the
-four producers exports an accessibility tree. Cookie `SameSite` and
+portable drag method cannot carry its required `IDataObject`; and no
+producer exports an accessibility tree. Cookie `SameSite` and
 `Partitioned` fields are explicitly reported as unsupported on every current
 backend, while secure, HttpOnly, and expiry attributes are reported
 individually.
@@ -244,7 +246,7 @@ Browser-class additions on top of `WebSurfaceProducer`:
 Key cross-API GPU-sync notes:
 
 - The `MetalTextureRef` import path is the analog of the Windows D3D12 shared-handle path. Scry creates the producer texture and delegates the raw `MTLTexture *` → `wgpu::Texture` boundary to Graft.
-- IOSurface has implicit cross-API cache coherence on Apple silicon and via IOSurface locks on Intel, so today's correctness model doesn't require an explicit fence. A `MetalSharedEventSynchronizer` (parallel to `Dx12FenceSynchronizer`) is scaffolded but inert; ScreenCaptureKit doesn't expose its render queue, so there's no producer-side hook to drive a signal from. The infrastructure is ready for when SCK extends or a downstream consumer wires manual signal points.
+- IOSurface coherence covers the ScreenCaptureKit source texture only. The producer blits each sample into its own destination texture, encodes an `MTLSharedEvent` signal after the blit, and waits for that command buffer before handing the frame out. Frames report `SyncMechanism::ExplicitMetalEvent` with a `signal_value`, and `WkWebViewProducer::metal_shared_event` exposes the event. The default importer's `MetalSharedEventSynchronizer` (parallel to `Dx12FenceSynchronizer`) accepts those frames but encodes no consumer-side wait, so the producer-side wait is what orders the default path. A consumer-side `encodeWaitForEvent:value:` would remove that CPU wait and is not built.
 
 Critical caveat for event-loop hosts: blocking entry points (`navigate_to_url`, `navigate_to_string`, `start_capture`, `capture_cpu_snapshot`) pump the main `NSRunLoop` and **must not be called from inside a host event-loop callback** (winit's `resumed` / `window_event` etc.) — the pump re-enters the host's dispatch and panics. Each blocking method's docstring carries a `⚠️` warning and a pointer to the non-blocking equivalent (`load_url` / `load_html`, `start_capture_async` + `capture_status`, `request_snapshot` + `poll_snapshot`).
 

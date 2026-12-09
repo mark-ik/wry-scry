@@ -1,6 +1,6 @@
 # Phase 4c.2 — WPE Producer on WPEPlatform Headless: Implementation Plan
 
-> **Status (2026-11-01): Landed; archived 2026-11-01.** Shipped on `main` in 56658f8, 3a58553, 94ecdbf, b60c3b9, 73f2426, 8316866, 1aacae2, dc3a8f4 and 0d301d3 (the last marks 4c.1/4c.2 shipped and adds the [retrospective](../../2026-06-03_phase4c2_retrospective.md)). All step boxes below are ticked as landed. The `Co-Authored-By` trailer lines in the embedded commit scaffolds were stripped on archival; the rest is historical text.
+> **Status (2026-11-01): Landed; archived 2026-11-01.** Shipped on `main` in 56658f8, 3a58553, 94ecdbf, b60c3b9, 73f2426, 8316866, 1aacae2, dc3a8f4 and 0d301d3 (the last marks 4c.1/4c.2 shipped and adds the [retrospective](../2026-12-08/2026-06-03_phase4c2_retrospective.md)). All step boxes below are ticked as landed. The `Co-Authored-By` trailer lines in the embedded commit scaffolds were stripped on archival; the rest is historical text.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -10,7 +10,7 @@
 
 **Tech Stack:** Rust (edition 2024), `glib` 0.22 (GObject mechanics), hand-written `extern "C"` to `libWPEWebKit-2.0.so`, pkg-config (`wpe-webkit-2.0`) via a new `build.rs`, WPEWebKit 2.52.3 / libwpe 1.16.2 on Fedora 44.
 
-**Spec:** [`2026-05-20_phase4c_wpe_platform_producer.md`](../../2026-05-20_phase4c_wpe_platform_producer.md)
+**Spec:** [`2026-05-20_phase4c_wpe_platform_producer.md`](../2026-12-08/2026-05-20_phase4c_wpe_platform_producer.md)
 
 **Conventions for this plan:**
 - New cargo feature `wpe` gates all FFI. The scaffold types

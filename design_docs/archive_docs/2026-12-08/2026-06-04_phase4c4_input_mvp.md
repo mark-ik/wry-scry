@@ -1,7 +1,9 @@
 # Phase 4c.4 — Interactive Trio Input MVP
 
+**Archived 2026-12-08.** Keyboard, pointer and scroll landed. Touch, drag, IME composition and keyval derivation remain open. Kept as written apart from this note and repointed links. Open follow-ups: [improvement backlog](../../2026-06-28_improvement_backlog.md#carried-from-the-archived-phase-records-2026-12-08).
+
 Implements checklist item **4c.4** from
-[`2026-05-15_phase4_strategy.md`](2026-05-15_phase4_strategy.md), scoped
+[`2026-05-15_phase4_strategy.md`](../../2026-05-15_phase4_strategy.md), scoped
 narrowly to the "interactive trio" — keyboard + pointer (mouse) + scroll
 — following the 4c.2 retrospective's lesson that multi-empirical-unknown
 phases expand. Touch, drag, IME composition, cursor shape, and pen

@@ -18,8 +18,8 @@ messages to stdout. The CLI flags below add automated test modes.
 ### `--probe-snapshot`
 
 Requests a CPU snapshot ~3 s after launch via the non-blocking
-[`request_snapshot`](../scrying/src/wkwebview_producer.rs) /
-[`poll_snapshot`](../scrying/src/wkwebview_producer.rs) pair, writes
+[`request_snapshot`](../scrying/src/wkwebview_producer/snapshots.rs) /
+[`poll_snapshot`](../scrying/src/wkwebview_producer/snapshots.rs) pair, writes
 it to `demo-mac-snapshot.png`, and exits. Automated proof-of-life for
 slice F (no interactive input required).
 
@@ -46,7 +46,7 @@ end-to-end demonstration. G/I are asserted at the API-dispatch level.
 
 Sets up a Metal-backed wgpu surface tied to the winit window,
 positions the WKWebView at the **left half** of the window, kicks
-off [`start_capture_async`](../scrying/src/wkwebview_producer.rs)
+off [`start_capture_async`](../scrying/src/wkwebview_producer/capture/async_start.rs)
 ~3 s after launch, and once `capture_status` reports `Live` starts
 rendering each imported `wgpu::Texture` to the right half of the
 surface (with a slight tint so the wgpu-rendered region is

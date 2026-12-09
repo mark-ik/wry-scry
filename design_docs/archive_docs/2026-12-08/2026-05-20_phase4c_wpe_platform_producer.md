@@ -1,9 +1,11 @@
 # Phase 4c.2 — WPE producer on WPEPlatform headless (DMABUF frame seam)
 
+**Archived 2026-12-08.** The 4c.2 frame seam landed as specified. Kept as written apart from this note and repointed links. Open follow-ups: [improvement backlog](../../2026-06-28_improvement_backlog.md#carried-from-the-archived-phase-records-2026-12-08).
+
 Implements checklist item **4c.2** from
-[`2026-05-15_phase4_strategy.md`](2026-05-15_phase4_strategy.md), as
+[`2026-05-15_phase4_strategy.md`](../../2026-05-15_phase4_strategy.md), as
 revised by the post-install findings in
-[`2026-05-20_phase4b_wpe_bindings_decision.md`](2026-05-20_phase4b_wpe_bindings_decision.md):
+[`2026-05-20_phase4b_wpe_bindings_decision.md`](../../2026-05-20_phase4b_wpe_bindings_decision.md):
 
 > **4c.2** Inline FFI for WPEPlatform headless + `WPEBufferDMABuf` →
 > `DmaBufImage` → `enqueue_dmabuf_frame` (the `buffer-rendered` seam)

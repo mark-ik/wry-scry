@@ -1,6 +1,8 @@
 # Platform ceilings and parity roadmap
 
-**Status:** living document. Last refreshed 2026-05-14 against post-0.4.x source. The Linux section is superseded by [`2026-05-14_linux_webkitgtk_phase_2a.md`](2026-05-14_linux_webkitgtk_phase_2a.md), which records the three-co-equal-backends decision and Phase 2a outcomes.
+**Status:** living document. Tables refreshed 2026-12-05 against native probes.
+
+Revised 2026-12-08 against scrying 0.8.1 and the cue contract: the WPE capture path, WPE and WebKitGTK sync rows, the macOS shared-event notes, the native-frame section (import now delegates to Graft) and the Linux follow-ups now match the code. The three-co-equal-backends decision record is archived at [`archive_docs/2026-12-08/2026-05-14_linux_webkitgtk_phase_2a.md`](archive_docs/2026-12-08/2026-05-14_linux_webkitgtk_phase_2a.md).
 
 This records, for each of the three target platforms, the **upper bound of
 what the platform's native webview can deliver to a host wgpu pipeline**,
@@ -114,11 +116,12 @@ Windows-specific W1-W5 lane.
 
 ### macOS — WKWebView + ScreenCaptureKit + IOSurface + Metal
 
-**Capture path (planned):** `WKWebView` hosted in `NSView` →
-`ScreenCaptureKit` content-filter bound to that view (or to an offscreen
-`NSWindow`) → `CMSampleBuffer` carrying an `IOSurface` →
-`MTLTexture` via `CVMetalTextureCacheCreateTextureFromImage` → wgpu
-Metal import.
+**Capture path (shipped):** `WKWebView` hosted in `NSView` →
+`ScreenCaptureKit` stream bound to the host window → `CMSampleBuffer`
+carrying an `IOSurface` → `MTLTexture` via
+`newTextureWithDescriptor:iosurface:plane:` → per-frame blit of the webview
+rect into a producer-owned destination texture → wgpu Metal import,
+delegated to Graft.
 
 **Ceiling:**
 
@@ -181,7 +184,7 @@ where `texture_from_raw` now takes
   `set_offset` reshape the live view; `Drop` removes from superview
   and clears the delegate.
 - **Slice B — ScreenCaptureKit pipeline.**
-  [`WkWebViewProducer::start_capture(host, timeout)`](../scrying/src/wkwebview_producer.rs)
+  [`WkWebViewProducer::start_capture(host, timeout)`](../scrying/src/wkwebview_producer/mod.rs)
   pulls the host wgpu's `MTLDevice` via
   `as_hal::<Metal>().raw_device().clone()`, walks
   `SCShareableContent.windows` for the WKWebView's host
@@ -291,12 +294,12 @@ where `texture_from_raw` now takes
   `SyncMechanism::ExplicitMetalEvent` variant and a
   `MetalSharedEventSynchronizer` skeleton in
   [`scrying::native_frame`](../scrying/src/native_frame/sync_metal.rs)
-  parallel to the Windows `Dx12FenceSynchronizer`. Currently a no-op
-  (accepts both `None` and `ExplicitMetalEvent` without
-  waiting/signalling) because ScreenCaptureKit doesn't expose its
-  render queue for explicit fencing. Infrastructure is in place for
-  when Apple extends SCK or a downstream consumer wires manual CPU
-  signal points.
+  parallel to the Windows `Dx12FenceSynchronizer`. The synchronizer
+  itself is still a no-op (it accepts both `None` and
+  `ExplicitMetalEvent` and encodes no consumer-side wait). The producer
+  side has since gone live: each frame's blit signals the event and the
+  producer waits for completion. See
+  [the macOS sync section](#macos--mtlsharedevent-real-producer-signal--producer-side-wait).
 - **Slice N — `SCStreamConfiguration` auto-update on resize.**
   `resize` now pushes the new pixel dimensions through to the live
   stream via `stream.updateConfiguration:completionHandler:` (with
@@ -331,9 +334,9 @@ SPI-blocked.
 - Drag-and-drop forwarding in capture mode (SPI-required).
 - X-button `buttonNumber` distinction (X1/X2 arrive as Other-mouse
   with default index; CGEvent would fix this in a small follow-up).
-- `MTLSharedEvent` is scaffolded but inert — needs a producer-side
-  signal hook that ScreenCaptureKit's public API doesn't expose
-  today. Implicit IOSurface coherence remains the contract.
+- The consumer-side `MTLSharedEvent` wait is not encoded. The producer
+  signals the event per frame and waits for its own blit, which costs a
+  short CPU wait per acquire.
 
 ---
 
@@ -346,16 +349,22 @@ pulls it in, and legacy GNOME/GTK 3 embedders use it. WPE is the
 strategically strongest GPU-handoff path (DMABUF + VkSemaphore on
 Vulkan). WebKitGTK 6.0 (GTK 4 + libadwaita) is the modern GNOME line
 gaining adoption. Build order is the installed-base order — WebKitGTK
-4.1 first, then WPE, then WebKitGTK 6.0 — see
-[`2026-05-14_linux_webkitgtk_phase_2a.md`](2026-05-14_linux_webkitgtk_phase_2a.md)
+4.1 first, then WPE, then WebKitGTK 6.0. All three have landed. See the
+archived record
+[`archive_docs/2026-12-08/2026-05-14_linux_webkitgtk_phase_2a.md`](archive_docs/2026-12-08/2026-05-14_linux_webkitgtk_phase_2a.md)
 for the rationale for treating these as co-equal rather than
 primary/fallback.
 
 #### WPE + DMABUF + Vulkan
 
-**Capture path (planned):** `WPEWebView` with `WPEViewBackendDMABuf` →
-per-frame DMABUF fd + format/modifier + `VkSemaphore` for ordering →
-wgpu Vulkan `VK_KHR_external_memory_fd` import.
+**Capture path (shipped):** `WPEDisplayHeadless` + `WebKitWebView` on the
+WPEPlatform API → `buffer-rendered` signal → `WPEBufferDMABuf` plane fds,
+duplicated before the buffer is released → `DmaBufImage` with format and
+modifier → Graft's Vulkan DMABUF import. CPU pixels come from
+`wpe_buffer_import_to_pixels`. The bullets below state the ceiling; where
+the shipped producer falls short of it, the bullet says so. The standing
+API decision is in
+[`2026-05-20_phase4b_wpe_bindings_decision.md`](2026-05-20_phase4b_wpe_bindings_decision.md).
 
 **Ceiling:**
 
@@ -368,14 +377,16 @@ wgpu Vulkan `VK_KHR_external_memory_fd` import.
   that's true). The WebView paints directly into the DMABUF; if
   scrying's host wants additional compositing, it does it with the
   imported texture.
-- **GPU sync**: VkSemaphore is the cross-API contract. Producer
-  signals on render completion, consumer waits before sampling.
-  Standards-correct out of the box — no driver-empirical hacks.
-- **Input**: WPE has a clean `wpe_view_backend_dispatch_*_event` API
-  for keyboard, pointer, axis, touch. Host serializes platform events
-  (winit / wayland / xkbcommon) into WPE event structs and dispatches.
-  No window subclass. **IME**: Wayland text-input-v3 / XIM via
-  xkbcommon — solvable but compositor-dependent.
+- **GPU sync**: a per-frame `VkSemaphore` would be the cross-API
+  contract, and the import path accepts an external semaphore fd. The
+  installed WPEPlatform exposes no per-buffer fence, so shipped frames
+  carry `SyncMechanism::None` and ordering rests on the
+  `buffer-rendered` signal.
+- **Input**: the shipped producer builds WPEPlatform events and
+  dispatches them with `wpe_view_event` for keyboard, pointer and
+  scroll. No window subclass. Headless touch dispatch blocks and is not
+  usable. **IME**: focused-editable state is observable; composition is
+  not qualified.
 - **Cursor**: WPE reports cursor changes via the view backend; host
   translates to the windowing system's cursor.
 - **Navigation / lifecycle**: complete. Same WebKit GTK-family API
@@ -401,9 +412,13 @@ in a producer-owned `GtkOffscreenWindow` → `webkit_web_view_get_snapshot`
 async → `cairo::ImageSurface` (ARGB32) → un-premultiplied RGBA →
 [`WebSurfaceFrame::CpuRgba`](../scrying/src/lib.rs). Latency is
 engine-bound (≥50 ms per snapshot); the tier is honestly `CpuSnapshot`,
-not `ImportedTexture`.
+not `ImportedTexture`. On Wayland sessions where GDK 3 cannot create a GL
+context, the host sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` and
+`WEBKIT_DISABLE_COMPOSITING_MODE=1` before any GDK or WebKit call, as
+`demo-linux` does. The producer does not set them because they are
+process-wide.
 
-**Future GPU capture upgrades (deferred):** `zwlr_screencopy_manager_v1`
+**Future GPU capture upgrades (deferred, none built):** `zwlr_screencopy_manager_v1`
 on wlroots-class compositors → wl_buffer (DMABUF or shm) → wgpu import;
 or WebKitGTK's accelerated-compositing DMABUF renderer (2.46+) →
 DMABUF fd → Vulkan import. Same Vulkan import plumbing as the WPE
@@ -482,7 +497,7 @@ or capture-effect test.
 | Downloads | 🟡 (live pause/resume; no portable resume-data blob) | ✅ | 🟡 Phase 2d; native download payload test | ✅ 2026-12-05 `--download-test` verified payload | ✅ 2026-12-05 local-loopback download emitted Started/Progress(28 bytes)/Finished(error=None); exact payload matched |
 | New-window / popup intercept | ✅ | ✅ | ✅ Phase 2d; native popup request test | 🚫 WebKitGTK 6.0 reports popup interception unsupported | 🚫 WPE reports popup interception unsupported |
 | Process-failure recovery | ✅ | ✅ | ✅ `ContentProcessTerminated` observed after killing the probe-owned WebKitWebProcess; fresh `navigate_to_string` completed | 🚫 GTK 6 capability response reports Unsupported | 🚫 WPE capability response reports Unsupported |
-| **Cross-API GPU sync** | explicit D3D12 fence when supplied; barrier fallback | MTLSharedEvent signal + producer wait | — (CpuRgba; no native frame) | DMABUF + future sync (Phase 5+) | VkSemaphore (explicit, Phase 4) |
+| **Cross-API GPU sync** | explicit D3D12 fence when supplied; barrier fallback | MTLSharedEvent signal + producer wait | — (CpuRgba; no native frame) | — (CpuRgba; no native frame) | none (`SyncMechanism::None`; WPE exposes no per-buffer fence) |
 | Pre-composition extraction | — | — | — | — | ✅ (only platform) |
 | Sub-iframe / sub-frame capture | — | — | — | — | — |
 
@@ -571,31 +586,33 @@ blit with non-wgpu Metal queues, or wiring a custom
 `encodeWaitForEvent:value:` against
 `metal_shared_event()` + each frame's `signal_value`.
 
-### Linux WPE — VkSemaphore (already contractual)
+### Linux WPE — no producer fence (shipped), external semaphore (reserved)
 
-The WPE DMABUF protocol returns a `VkSemaphore` per frame. Wgpu's
-Vulkan import accepts external semaphores via
-`VK_KHR_external_semaphore_fd`. **No extra fence work is required —
-this is the standards-correct path out of the box.** This is the
-deepest reason WPE on Linux is the strongest of the three GPU-sync
-stories; the others are catching up to it.
+The original expectation here was a per-frame `VkSemaphore` from WPE. The
+WPEPlatform API the producer is built on exposes no fence getter on
+`WPEBufferDMABuf`, so shipped frames carry `SyncMechanism::None`. A frame
+is handed out only after WPE's `buffer-rendered` signal, and Graft
+acquires the image from the foreign queue at import. The
+`SyncMechanism::ExplicitExternalSemaphore` path
+(`VK_KHR_external_semaphore_fd`) stays in the importer for a WPE release
+that supplies one. Open item: see the
+[improvement backlog](2026-06-28_improvement_backlog.md).
 
-### Linux WebKitGTK — wl_buffer release (implicit)
+### Linux WebKitGTK — no native frame
 
-wlroots screencopy hands back a wl_buffer; the protocol's
-`zwlr_screencopy_frame_v1::ready` event implies the buffer's contents
-are valid at receive time. No explicit semaphore. Acceptable for the
-fallback path; consumers who need stricter ordering should use the
-WPE producer.
+Both WebKitGTK producers deliver CPU pixels, so there is nothing to
+synchronize across APIs. The wlroots screencopy path sketched earlier
+(`zwlr_screencopy_frame_v1::ready` as an implicit ready signal) was never
+built.
 
 ---
 
 ## Historical roadmap to parity
 
 The version-named roadmap below is historical context for the original
-cross-platform push. macOS has advanced past most of it, Windows now has
-the current W1–W4 lane above, and Linux still needs the WPE producer
-scaffold. Treat the release labels as old planning names, not the
+cross-platform push. macOS has advanced past most of it, Windows has
+the W1–W4 lane in its target doc, and all three Linux producers have
+landed. Treat the release labels as old planning names, not the
 current schedule.
 
 ### 0.3.0 — input completeness
@@ -642,8 +659,8 @@ independently when the work is ready:
   `--*-test` modes that exercise items 1, 3, 4, 7, 8, 9 +
   follow-ups (incognito, interactionState round-trip, pointer
   input, downloads). The suite runs headless via
-  `bash scripts/test-mac.sh` and on every push via
-  `.github/workflows/test-mac.yml`.
+  `bash scripts/test-mac.sh`. The GitHub workflow that ran it on
+  every push is gone; CI is `python3 scripts/ci.py` on the private fleet.
 
 ---
 
@@ -731,8 +748,9 @@ limitations.
   hidden window + `NSApplicationActivationPolicyProhibited`, so
   `bash scripts/test-mac.sh` runs silently in the background.
   `--visible` overrides for debugging.
-- ✅ CI — `.github/workflows/test-mac.yml` runs the suite on
-  `macos-latest` (currently Apple Silicon).
+- ✅ CI — historical: `.github/workflows/test-mac.yml` ran the suite on
+  `macos-latest`. The workflow is removed; `python3 scripts/ci.py` runs
+  on the private fleet.
 - ✅ Cursor handler callback parity — `set_cursor_handler` /
   `clear_cursor_handler` registers a
   `Fn(CursorShape) + Send + Sync` closure invoked synchronously
@@ -1083,68 +1101,66 @@ responder-chain questions when adding follow-up macOS slices.
 
 ---
 
-- **Linux WPE producer completion (Phase 4)**: WPE FFI callback bridge,
-  DMABUF + VkSemaphore acquire path, Vulkan importer, plus
-  input/event model. Blocked on WPE + `wpebackend-fdo` runtime
-  packaging (not in Fedora 44's repos; needs COPR / source build).
-- **Linux WebKitGTK 4.1 Phase 2b**: reload/stop/back/forward,
-  `poll_navigation_event`, title-changed, `apply_settings`, JS
-  messaging via `WebKitUserContentManager`. Input forwarding follows
-  as the Phase 2b *heavy* sub-slice — synthesized `GdkEvent` dispatch
-  against the offscreen WebView.
-- **Linux WebKitGTK 6.0 sibling (Phase 5+)**: `gtk4 = 0.11` +
-  `webkit6 = 0.6` sibling producer behind a `webkit6` feature flag
-  mutually exclusive with `webkitgtk-fallback`. Open offscreen-rendering
-  question (`GtkOffscreenWindow` removed in GTK 4) needs empirical
-  verification.
+- **Linux follow-ups (landed).** The three items once listed here have
+  all shipped: the WPE producer (Phase 4c), WebKitGTK 4.1 Phase 2b, and
+  the WebKitGTK 6.0 sibling behind `webkit6`. Landing detail is in
+  [`2026-05-15_phase4_strategy.md`](2026-05-15_phase4_strategy.md) and
+  the records under `archive_docs/2026-12-08/`. Open Linux work is in the
+  [improvement backlog](2026-06-28_improvement_backlog.md).
 
 ---
 
-## Native-frame import: in-tree as `scrying::native_frame`
+## Native-frame import: `scrying::native_frame` over Graft
 
-Scrying owns its native-frame import path in-tree as the
-[`scrying::native_frame`](../scrying/src/native_frame/) module. It is
-**not** a dependency on a sibling crate. This was a deliberate split
-from the original plan to share `wgpu-native-texture-interop` with
-[`wgpu-graft`](https://github.com/merely-made/wgpu-graft).
+The original decision here kept all native-frame import in-tree, with no
+dependency on a sibling crate. That changed with the September 2026 release
+train (Scry 0.7.1 on Graft 0.6.0). Today
+[`scrying::native_frame`](../scrying/src/native_frame/) keeps Scry's frame
+descriptors, synchronization policy and import front door, and delegates
+the driver-level import on all three backends to the `grafting` crate from
+crates.io (requirement `0.6.2`).
 
-**Why in-tree**: the two projects' producers have different shapes.
-wgpu-graft consumes Servo via surfman GL framebuffer surfaces and
-bridges them to wgpu. scrying consumes platform-native texture
-handles directly (D3D12 NT-handle today; IOSurface and DMABUF when
-the macOS / Linux producers land). Sharing one crate would force two
-genuinely different problems through the same abstraction.
+What stays in Scry:
 
-The module is structurally derived from the per-platform shape in
-Slint's [Servo embedding example](https://github.com/slint-ui/slint/tree/master/examples/servo),
-adapted to take native handles directly (no GL bridge) and folded
-together with scrying's explicit-fence wiring. See [NOTICE](../NOTICE)
-for the upstream attribution.
+- `mod.rs`: `HostWgpuContext`, `NativeFrame` and its variants
+  (`Dx12SharedTexture`, `MetalTextureRef`, `DmaBufImage`), `ImportOptions`,
+  the `TextureImporter` trait and `WgpuTextureImporter`, including the
+  `FrameTransfer` front door (`import_from_producer_with_path`,
+  `try_import_from_producer_with_path`). Native descriptors are move-only
+  until import.
+- `error.rs`: `InteropError`, `UnsupportedReason`.
+- `sync.rs`: `SyncMechanism` (`None` / `ExplicitExternalSemaphore` /
+  `ExplicitFence` / `ExplicitMetalEvent`), the `InteropSynchronizer` trait,
+  `NoopSynchronizer`, `ImplicitOnlySynchronizer`,
+  `ExplicitExternalSemaphoreSynchronizer`.
+- `sync_dx12.rs`: `Dx12FenceSynchronizer` (Windows).
+- `sync_metal.rs`: `MetalSharedEventSynchronizer` (macOS; no consumer-side
+  wait, see the sync section above).
+- `dmabuf.rs`: WPE/DMABUF policy: producer sync and the fallback from
+  WPE's invalid-modifier sentinel to linear.
+- `metal.rs`: the Metal handoff to Graft.
 
-What lives in `native_frame/` today:
+What Graft owns: `OpenSharedHandle` DX12 import
+(`grafting::import_dx12_shared_texture`, `grafting::Dx12SharedResource`,
+which Scry re-exports), Metal texture import
+(`grafting::import_metal_texture_ref`), and Vulkan DMABUF import
+(`grafting::vulkan_dmabuf`: fd lifetime, DRM image creation, memory
+import, shared-fd multi-plane handling, foreign-queue acquisition).
+Disjoint-fd multi-plane and YUV import are refused there; that gap is
+tracked in `wgpu-graft/design_docs/2026-11-01_triplet_release_plan.md` (P6).
 
-- `mod.rs` — `HostWgpuContext`, `NativeFrame`, `Dx12SharedTexture`,
-  `WgpuTextureImporter` + the import dispatch. Drops the GL FBO
-  source variants from wgpu-graft's interop crate; only emits
-  variants for which scrying has a working producer.
-- `error.rs` — `InteropError`, `UnsupportedReason`.
-- `sync.rs` — `SyncMechanism` (`None` / `ExplicitExternalSemaphore` /
-  `ExplicitFence`), `InteropSynchronizer` trait,
-  `NoopSynchronizer`, `ImplicitOnlySynchronizer`.
-- `sync_dx12.rs` — `Dx12FenceSynchronizer` (Windows).
+Scry still defines its own `NativeFrame` beside Graft's `grafting-frame`
+vocabulary. Cue's `FrameSource` native variant takes
+`grafting-frame::OwnedNativeFrame` (`wgpu-cue/docs/contract.md`, "Frame
+directions"). The `cue-scry` adapter does not use that variant: it runs
+Scry's own `WgpuTextureImporter` on the host device through Cue's
+`TextureSource` and passes CPU frames through `FrameSource`. Whether Scry
+adopts the `grafting-frame` types is an open question in the Graft plan,
+not decided here.
 
-What lands here as the macOS / Linux producers come online:
-
-- `IoSurfaceTexture` variant on `NativeFrame` + `import_io_surface_texture`
-  (macOS). Optional `MetalSharedEventSynchronizer` if implicit
-  IOSurface coherence ever fails.
-- Complete `DmaBufImage` import in `import_dmabuf_image` (Linux WPE)
-  and replace the placeholder external-semaphore synchronizer with a
-  real Vulkan wait for the per-frame `VkSemaphore` the WPE DMABUF
-  protocol carries.
-
-These are scrying-internal additions. No cross-crate coordination
-required.
+The module was structurally derived from the per-platform shape in
+Slint's [Servo embedding example](https://github.com/slint-ui/slint/tree/master/examples/servo).
+See [NOTICE](../NOTICE) for the upstream attribution.
 
 ---
 
@@ -1152,8 +1168,8 @@ required.
 
 - **Linux producer packaging**: all three Linux producers stay in-tree
   behind mutually-exclusive cargo features (`webkitgtk-fallback`,
-  `webkit6`, `wpe`). Decided 2026-05-14 — see
-  [`2026-05-14_linux_webkitgtk_phase_2a.md`](2026-05-14_linux_webkitgtk_phase_2a.md).
+  `webkit6`, `wpe`). Decided 2026-05-14 — see the archived
+  [`archive_docs/2026-12-08/2026-05-14_linux_webkitgtk_phase_2a.md`](archive_docs/2026-12-08/2026-05-14_linux_webkitgtk_phase_2a.md).
   Open: whether `webkitgtk-fallback` should be renamed (`webkitgtk` /
   `webkitgtk4_1`) now that "fallback" framing is dropped.
 - **Windows runtime distribution**: do we document the WebView2
@@ -1163,12 +1179,13 @@ required.
 - **Macro-level demo split:** `demo-scrying-winit` is the small
   cross-platform backend-selection smoke. `demo-win` and `demo-mac`
   are the platform-specific runtime benches where heavier behavioral
-  assertions live. Add `demo-linux-wpe` once the WPE/DMABUF path can
-  be exercised on Linux hardware.
+  assertions live. Linux has `demo-linux` (WebKitGTK 4.1),
+  `demo-linux6` (WebKitGTK 6.0) and `demo-wpe`. Settled; kept for the
+  record.
 
 ## macOS capture-status diagnostics, 2026-09-11
 
-**Status: integrated in source; native runtime acceptance remains open.** The
+**Status: shipped in `scrying` 0.7.2 (2026-10-07). The counter unit test and the Intel capture gate remain open; see the [improvement backlog](2026-06-28_improvement_backlog.md#next-release-and-consumer-gates).** The
 reconciliation of the September 4 telemetry branch adds ScreenCaptureKit frame
 status counters to `CaptureDiagnostics` and the macOS demo's capture report.
 Missing status metadata, complete/idle/blank/suspended/started/stopped samples,

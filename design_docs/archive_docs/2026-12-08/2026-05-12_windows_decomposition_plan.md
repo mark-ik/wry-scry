@@ -1,5 +1,7 @@
 # Windows Producer / Demo Decomposition Plan
 
+**Archived 2026-12-08.** The library and demo splits landed in `ad09375` and the bounded capture-queue repair shipped in `scrying` 0.7.2. Still open: native final-static-pixel acceptance. Kept as written apart from this note and repointed links. Open follow-ups: [improvement backlog](../../2026-06-28_improvement_backlog.md#carried-from-the-archived-phase-records-2026-12-08).
+
 **Status (2026-11-01):** library and demo splits landed in `ad09375`
 (2026-05-12). The bounded WGC capture-queue repair shipped in `scrying` 0.7.2
 (published 2026-10-07, tag `scrying-v0.7.2`); native final-static-pixel

@@ -1,11 +1,13 @@
 # Linux port — WebKitGTK 4.1 first, three co-equal WebKit-family backends
 
+**Archived 2026-12-08.** Phases 2a to 2e landed. WebKitGTK 6.0 and WPE, shown below as deferred or scaffold, have both shipped. The three-co-equal-backends decision stands and is restated in the platform ceilings doc. Kept as written apart from this note and repointed links. Open follow-ups: [improvement backlog](../../2026-06-28_improvement_backlog.md#carried-from-the-archived-phase-records-2026-12-08).
+
 **Date:** 2026-05-14
 **Status:** Phase 2a landed; Phase 2b in flight.
 
 This decision record captures the Linux producer work bootstrapped against a
 fresh Fedora 44 development box. It supersedes the "WPE primary / WebKitGTK
-fallback" framing in [`2026-05-07_platform_ceilings.md`](2026-05-07_platform_ceilings.md)
+fallback" framing in [`2026-05-07_platform_ceilings.md`](../../2026-05-07_platform_ceilings.md)
 for the Linux section.
 
 ## Strategic decisions
@@ -16,15 +18,15 @@ Linux gets **three** producers, not a primary + fallback pair:
 
 | Backend | Toolkit | Engine | Status today |
 | --- | --- | --- | --- |
-| [`webkitgtk_producer`](../scrying/src/webkitgtk_producer/) | GTK 3 | WebKitGTK 4.1 | **Shipping** — Phase 2a |
+| [`webkitgtk_producer`](../../../scrying/src/webkitgtk_producer/) | GTK 3 | WebKitGTK 4.1 | **Shipping** — Phase 2a |
 | `webkitgtk6_producer` (planned) | GTK 4 + libadwaita | WebKitGTK 6.0 | **Deferred** — Phase 5+ |
-| [`wpe_producer`](../scrying/src/wpe_producer.rs) | toolkit-less | WPE WebKit | **Scaffold** — Phase 4 |
+| [`wpe_producer`](../../../scrying/src/wpe_producer/) | toolkit-less | WPE WebKit | **Scaffold** — Phase 4 |
 
 The consumer picks via mutually-exclusive cargo features
 (`webkitgtk-fallback` today; `webkit6` and `wpe` follow). `PlatformWebSurfaceProducer`
-and `PlatformWebSurfaceConfig` in [`scrying::lib`](../scrying/src/lib.rs)
+and `PlatformWebSurfaceConfig` in [`scrying::lib`](../../../scrying/src/lib.rs)
 resolve at build time based on the selected feature. The producer trait
-([`WebSurfaceProducer`](../scrying/src/lib.rs)) is unchanged across all three,
+([`WebSurfaceProducer`](../../../scrying/src/lib.rs)) is unchanged across all three,
 so host code stays uniform.
 
 #### Build order: WebKitGTK 4.1 → WPE → WebKitGTK 6.0
@@ -76,24 +78,24 @@ version bump to this one.
 
 ### Code
 
-- [`scrying/src/webkitgtk_producer/`](../scrying/src/webkitgtk_producer/)
+- [`scrying/src/webkitgtk_producer/`](../../../scrying/src/webkitgtk_producer/)
   — replaces the single-file scaffold with a seven-module decomposition
-  mirroring [`wkwebview_producer/`](../scrying/src/wkwebview_producer/):
+  mirroring [`wkwebview_producer/`](../../../scrying/src/wkwebview_producer/):
   `mod` (capabilities + index), `config`, `producer` (construction +
   Drop), `navigation` (load + signal-handler-state + main-loop-pumped
   wait), `capture` (offscreen `webkit_web_view_get_snapshot` →
   `CpuRgba`), `helpers` (GTK init gate + main-loop pump), `trait_impl`.
   Each under the 600-LOC ceiling.
-- [`scrying/src/lib.rs`](../scrying/src/lib.rs) — feature-gated
+- [`scrying/src/lib.rs`](../../../scrying/src/lib.rs) — feature-gated
   producer selection. `SystemWebviewBackend::detect()` picks `WebKitGtk`
   when `webkitgtk-fallback` is on, `Wpe` otherwise. `PlatformWebSurfaceProducer`
   re-exports follow. `WebSurfaceCapabilities::probe()` delegates to per-backend
   `linux_*_capabilities()` shims.
-- [`demo-linux/`](../demo-linux/) — new workspace member. Loads HTML
+- [`demo-linux/`](../../../demo-linux/) — new workspace member. Loads HTML
   into an offscreen WebView, takes a CPU RGBA snapshot, writes a PNG.
   Flags: `--probe-only`, `--snapshot-test` (non-zero exit on empty /
   zero-pixel snapshot), `--url`, `--out`, `--width`, `--height`.
-- [`Cargo.toml`](../Cargo.toml) — `demo-linux` added to workspace
+- [`Cargo.toml`](../../../Cargo.toml) — `demo-linux` added to workspace
   members.
 
 ### Behavior verified
@@ -166,7 +168,7 @@ inherent.
 
 ## Phase 2b plan (in flight)
 
-Closing the [parity matrix](2026-05-07_platform_ceilings.md#cross-platform-parity-matrix)
+Closing the [parity matrix](../../2026-05-07_platform_ceilings.md#cross-platform-parity-matrix)
 rows that are `?` for Linux WebKitGTK 4.1. Order, smallest first:
 
 1. **Browser controls** — `reload`, `stop`, `go_back`, `go_forward`,
@@ -194,7 +196,7 @@ synthesis through `evaluate_javascript` — same shape the macOS
 WKWebView producer uses for `send_pointer_input` ("mouse-shaped JS
 pointer events" in the parity matrix), generalized to all input
 kinds. Lives in
-[`scrying/src/webkitgtk_producer/input.rs`](../scrying/src/webkitgtk_producer/input.rs).
+[`scrying/src/webkitgtk_producer/input.rs`](../../../scrying/src/webkitgtk_producer/input.rs).
 
 Event-kind mapping:
 
@@ -224,7 +226,7 @@ asserts on the response) and a `keydown` round-trip.
 ### Phase 2c (landed 2026-05-14): native `GdkEvent` dispatch — `isTrusted = true`
 
 The native path lives in
-[`scrying/src/webkitgtk_producer/input_native.rs`](../scrying/src/webkitgtk_producer/input_native.rs).
+[`scrying/src/webkitgtk_producer/input_native.rs`](../../../scrying/src/webkitgtk_producer/input_native.rs).
 Synthesizes `GdkEventButton` / `GdkEventMotion` / `GdkEventScroll` /
 `GdkEventCrossing` / `GdkEventKey` against the WebView's realized
 `GdkWindow` (the offscreen window's child surface) and dispatches via
@@ -247,11 +249,11 @@ Architecture notes:
   `g_object_ref` before assignment so the event's destructor takes
   out the right ref count without underflowing the host's.
 - **Pointer fallback**: the JS-event path
-  ([`super::input`](../scrying/src/webkitgtk_producer/input.rs))
+  ([`super::input`](../../../scrying/src/webkitgtk_producer/input.rs))
   remains compiled as a fallback for the case where the WebView's
   `GdkWindow` isn't realized yet — that path produces
   `isTrusted = false` events but at least DOM handlers still fire.
-- **Verified by [`demo-linux --input-test`](../demo-linux/src/main.rs)**:
+- **Verified by [`demo-linux --input-test`](../../../demo-linux/src/main.rs)**:
   asserts on `trusted=true` in the page-side messages. PASSES on
   Fedora 44 + Wayland.
 
@@ -275,13 +277,13 @@ Out of scope for today; recorded for continuity:
 
 - Source-build or COPR for `wpebackend-fdo` + `wpe-webkit` on Fedora 44
   (the libs aren't packaged in Fedora 44's repos).
-- Implement [`wpe_producer`](../scrying/src/wpe_producer.rs)'s FFI
+- Implement [`wpe_producer`](../../../scrying/src/wpe_producer/)'s FFI
   callback bridge: `WPEViewBackendDMABuf` exports DMABUF fds +
   format/modifier + `VkSemaphore` opaque-fd; convert into
-  [`DmaBufImage`](../scrying/src/native_frame/mod.rs) and drive
+  [`DmaBufImage`](../../../scrying/src/native_frame/mod.rs) and drive
   `enqueue_dmabuf_frame`.
 - Implement `import_dmabuf_image` in
-  [`scrying/src/native_frame/mod.rs`](../scrying/src/native_frame/mod.rs)
+  [`scrying/src/native_frame/mod.rs`](../../../scrying/src/native_frame/mod.rs)
   via wgpu-hal Vulkan escape hatch: `VK_KHR_external_memory_fd` for
   the DMABUF, `VK_KHR_external_semaphore_fd` for the per-frame
   semaphore, then `texture_from_raw` into a `wgpu::Texture`.
@@ -298,7 +300,7 @@ Verify empirically before committing.
 
 ## References
 
-- [`scrying/src/webkitgtk_producer/mod.rs`](../scrying/src/webkitgtk_producer/mod.rs) — module-level docs
-- [`2026-05-07_platform_ceilings.md`](2026-05-07_platform_ceilings.md) — original parity matrix (this doc supersedes the Linux section)
-- [`2026-05-09_browser_parity_checklist.md`](2026-05-09_browser_parity_checklist.md) — per-row parity tracking
+- [`scrying/src/webkitgtk_producer/mod.rs`](../../../scrying/src/webkitgtk_producer/mod.rs) — module-level docs
+- [`2026-05-07_platform_ceilings.md`](../../2026-05-07_platform_ceilings.md) — original parity matrix (this doc supersedes the Linux section)
+- [`2026-05-09_browser_parity_checklist.md`](../../2026-05-09_browser_parity_checklist.md) — per-row parity tracking
 - [`2026-05-12_windows_decomposition_plan.md`](2026-05-12_windows_decomposition_plan.md) — the decomposition pattern the `webkitgtk_producer/` directory follows
