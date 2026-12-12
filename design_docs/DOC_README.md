@@ -69,12 +69,13 @@ improvement backlog, section "Carried from the archived phase records".
 - [WPE script-message bridge](archive_docs/2026-12-08/2026-06-05_phase4c5a_script_message.md): Phase 4c.5.a implementation.
 - [WPE cookies](archive_docs/2026-12-08/2026-06-05_phase4c5b_cookies.md): Phase 4c.5.b implementation.
 
-## Receipts outside the policy location
+## Moved receipts
 
-`docs/receipts/` (`mac_sample_retention_20261006`,
-`scry_release_readiness_20261007`) predates core section 8's
-`archive_docs/receipts/` rule. It stays where it is: public docs and the
-backlog link into it, and its JSON manifests record file paths as they were.
+The `docs/receipts/` folders moved to `Code/testing/wgpu-scry/receipts/` on 2026-12-12
+(Mark's ruling: run evidence stays out of the public tree). The
+[index](archive_docs/receipts/moved_receipts.json) lists every file with its
+size, sha256 and git blob. Links into them are permalinks to `76e40c9`, the last
+commit that holds them; archived plans keep the old paths.
 
 ## Maintainer-owned description
 

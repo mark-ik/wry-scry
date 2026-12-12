@@ -38,11 +38,11 @@ for 0.8. The receipts below are
 for 0.7.2 and 0.7.1 and keep their recorded scope.
 
 `scrying` 0.7.2 was published 2026-10-07 (tag
-`scrying-v0.7.2`; [release notes](docs/receipts/scry_release_readiness_20261007/release072-current-release-notes.md)).
+`scrying-v0.7.2`; [release notes](https://github.com/merely-made/wgpu-scry/blob/76e40c9c98b10d639c96bc9c3aa1287d1a3e2834/docs/receipts/scry_release_readiness_20261007/release072-current-release-notes.md)).
 Its post-publication registry-only consumer receipts pass on WebView2/DX12
 (RTX 4060), WKWebView/Metal (M4) and WPE/Vulkan (RADV); Intel macOS capture
 fails its fresh published-package battery and remains under diagnosis (see
-[the publication record](docs/receipts/scry_release_readiness_20261007/release072-publication-README.md)).
+[the publication record](https://github.com/merely-made/wgpu-scry/blob/76e40c9c98b10d639c96bc9c3aa1287d1a3e2834/docs/receipts/scry_release_readiness_20261007/release072-publication-README.md)).
 The earlier 0.7.1 callback-order release (2026-09-04) retains its registry-only
 triplet receipt, `wgpu-graft/design_docs/archive_docs/2026-11-01/2026-09-03_wgpu_triplet_release_plan.md`.
 Neither establishes identical browser capabilities across all five backends.

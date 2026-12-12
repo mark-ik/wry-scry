@@ -902,11 +902,11 @@ tests passing on the intended RADV host. A mock pass does not close that gate.
   cases passed in Scry and Weld. No native rerun or CI dispatch. The identical
   helper is carried by Weld's standalone checkout for its same preflight fault.
 - 2026-10-07: native rerun passed. In
-  `docs/receipts/scry_release_readiness_20261007/m4-unlocked-native-radv.log`
+  `Code/testing/wgpu-scry/receipts/scry_release_readiness_20261007/m4-unlocked-native-radv.log`
   the repaired preflight reports "Verified active Wayland session 7 for runner
   UID 1000", then both WPE gates pass on the RADV host:
   `NATIVE WPE GATE PASS: wpe_to_vulkan_roundtrip` and
   `NATIVE WPE GATE PASS: wpe_input`. The done-condition above (fresh headed
   preflight plus the actual WPE pixel/input tests) is met; the post-publication
   RADV registry trio for `scrying` 0.7.2 also passes (see the release
-  receipts under `docs/receipts/scry_release_readiness_20261007/`).
+  receipts under `Code/testing/wgpu-scry/receipts/scry_release_readiness_20261007/`).

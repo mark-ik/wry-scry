@@ -58,7 +58,7 @@ WKWebView/Metal (M4 and Intel), and WPE/Vulkan (RADV); see
 Scry 0.7.2 (published 2026-10-07) adds registry consumer receipts for RTX 4060
 WebView2/DX12 (Core 23/23, Capture 3/3, first-frame pixel control), the M4
 trio and the RADV trio (both WPE gates); Intel capture fails 9/10 and 1/2 and
-is under diagnosis (`docs/receipts/scry_release_readiness_20261007/release072-publication-README.md`).
+is under diagnosis (`Code/testing/wgpu-scry/receipts/scry_release_readiness_20261007/release072-publication-README.md`).
 The 2026-12-05 source-candidate native Linux probe used GTK 4.1, GTK 6, and WPE
 on T-PC; this is not a registry-release qualification. Tested results below
 are specific to the named backend and operation. Remaining `?` cells stay open

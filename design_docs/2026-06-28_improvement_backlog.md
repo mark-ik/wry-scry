@@ -209,11 +209,11 @@ coalesced readiness notification, closes superseded samples, and hands off the
 newest queued sample through the existing copy/fence/custody path. Both
 nonblocking and explicit-wait acquisition use it. It shipped in `scrying` 0.7.2
 (published 2026-10-07, tag `scrying-v0.7.2`; release notes
-`docs/receipts/scry_release_readiness_20261007/release072-current-release-notes.md`).
+`Code/testing/wgpu-scry/receipts/scry_release_readiness_20261007/release072-current-release-notes.md`).
 Its scope and focused validation (five passing Windows unit tests, formatting
 and whitespace checks) are recorded in the [Windows plan](archive_docs/2026-12-08/2026-05-12_windows_decomposition_plan.md#capture-queue-maintenance-2026-10-05).
 The 0.7.2 registry consumer receipt
-(`docs/receipts/scry_release_readiness_20261007/release072-publication-README.md`)
+(`Code/testing/wgpu-scry/receipts/scry_release_readiness_20261007/release072-publication-README.md`)
 passes RTX 4060 / DX12 Core 23/23, Capture 3/3 and a first-frame pixel control.
 Still open before this repair counts as accepted, or before a Turnstone repin:
 headed Windows final-static-pixel, resize/reconstruction, and two-page import
